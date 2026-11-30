@@ -4,6 +4,10 @@ local addonName = ... ---@type string @The name of the addon.
 local ns = select(2, ...) ---@type ns @The addon namespace.
 local L = ns.L
 
+local GetNormalizedRealmName = GetNormalizedRealmName or function() return (GetRealmName():gsub("[%s%-]", "")) end
+local IsTestBuild = IsTestBuild or function() return false end
+local UnitNameUnmodified = UnitNameUnmodified or UnitName
+
 local arshift = bit.arshift
 local band = bit.band
 local bnot = bit.bnot
@@ -58,8 +62,8 @@ do
         DEFAULT_CHAT_FRAME:AddMessage(tostring(text), r, g, b, ...)
     end
 
-    ns.EXPANSION = max(LE_EXPANSION_BATTLE_FOR_AZEROTH, GetExpansionLevel() - 1)
-    ns.MAX_LEVEL = GetMaxLevelForExpansionLevel(ns.EXPANSION)
+    ns.EXPANSION = GetExpansionLevel()
+    ns.MAX_LEVEL = MAX_PLAYER_LEVEL_TABLE[ns.EXPANSION]
     ns.REGION_TO_LTD = {"us", "kr", "eu", "tw", "cn"}
     ns.FACTION_TO_ID = {Alliance = 1, Horde = 2, Neutral = 3}
     ns.PLAYER_REGION = nil
@@ -82,8 +86,8 @@ do
     -- threshold for comparing current character's previous season score to current score
     -- meaning: once current score exceeds this fraction of previous season, then show current season
     local PREVIOUS_SEASON_NUM_DUNGEONS = 10
-    ns.PREVIOUS_SEASON_SCORE_RELEVANCE_THRESHOLD = min((#DUNGEONS / PREVIOUS_SEASON_NUM_DUNGEONS) * 0.9, 0.9)
-    ns.PREVIOUS_SEASON_MAIN_SCORE_RELEVANCE_THRESHOLD = min((#DUNGEONS / PREVIOUS_SEASON_NUM_DUNGEONS) * 0.9, 0.9)
+    ns.PREVIOUS_SEASON_SCORE_RELEVANCE_THRESHOLD = min((#(ns.DUNGEONS or ns.dungeons) / PREVIOUS_SEASON_NUM_DUNGEONS) * 0.9, 0.9)
+    ns.PREVIOUS_SEASON_MAIN_SCORE_RELEVANCE_THRESHOLD = min((#(ns.DUNGEONS or ns.dungeons) / PREVIOUS_SEASON_NUM_DUNGEONS) * 0.9, 0.9)
 
     ---Use `ns.CUSTOM_ICONS.FILENAME.KEY` to get the raw icon table.
     ---
@@ -1218,6 +1222,9 @@ do
         local serverId = tonumber(strmatch(guid, "^Player%-(%d+)") or 0) or 0
         local regionId = REGION[serverId]
         if not regionId then
+            if not GetCurrentRegion then
+                return "eu", 3
+            end
             regionId = GetCurrentRegion()
             if not IsOnTournamentRealm() then
                 ns.Print(format(L.UNKNOWN_SERVER_FOUND, addonName, guid or "N/A", GetNormalizedRealmName() or "N/A"))
@@ -2101,7 +2108,9 @@ do
         do
             button.Icon = button:CreateTexture(nil, "ARTWORK")
             button.Icon:SetAllPoints()
-            button.Icon:SetMask("Interface\\Minimap\\UI-Minimap-Background")
+            if button.Icon.SetMask then
+                button.Icon:SetMask("Interface\\Minimap\\UI-Minimap-Background")
+            end
             button.Icon:SetTexture("Interface\\Minimap\\Tracking\\None")
         end
         -- border
@@ -2312,10 +2321,6 @@ do
             ns.Print(format(L.OUT_OF_SYNC_DATABASE_S, addonName))
         elseif blocked or outdated then
             ns.Print(format(L.OUTDATED_EXPIRED_ALERT, addonName, ns.RAIDERIO_ADDON_DOWNLOAD_URL))
-        elseif not providers[1] then
-            if not IsOnTournamentRealm() then
-                ns.Print(format(L.PROVIDER_NOT_LOADED, addonName, ns.PLAYER_FACTION_TEXT))
-            end
         end
     end
 
@@ -3867,7 +3872,7 @@ do
     end
 
     local function OverridePlayerData()
-        local bioSummary = C_PlayerInfo.GetPlayerMythicPlusRatingSummary("player") ---@type MythicPlusRatingSummary
+        local bioSummary = C_PlayerInfo.GetPlayerMythicPlusRatingSummary and C_PlayerInfo.GetPlayerMythicPlusRatingSummary("player") ---@type MythicPlusRatingSummary
         if bioSummary and bioSummary.currentSeasonScore then
             ExpandSummaryWithChallengeModeMapData(bioSummary)
             provider:OverrideProfile(ns.PLAYER_NAME, ns.PLAYER_REALM, bioSummary.currentSeasonScore, bioSummary.runs)
@@ -3954,8 +3959,8 @@ do
     callback:RegisterEvent(OnAddOnLoaded, "ADDON_LOADED")
 
     local function OnExpansionChanged()
-        ns.EXPANSION = max(LE_EXPANSION_BATTLE_FOR_AZEROTH, GetExpansionLevel() - 1)
-        ns.MAX_LEVEL = GetMaxLevelForExpansionLevel(ns.EXPANSION)
+        ns.EXPANSION = GetExpansionLevel()
+        ns.MAX_LEVEL = MAX_PLAYER_LEVEL_TABLE[ns.EXPANSION]
     end
 
     callback:RegisterEvent(OnExpansionChanged, "UPDATE_EXPANSION_LEVEL")
@@ -5235,6 +5240,10 @@ do
         util:ExecuteWidgetHandler(GetMouseFocus(), "OnEnter")
     end
 
+    function tooltip:CanLoad()
+        return WhoListScrollFrame and WhoListScrollFrame.buttons
+    end
+
     function tooltip:OnLoad()
         self:Enable()
         for _, button in pairs(WhoListScrollFrame.buttons) do
@@ -6017,7 +6026,7 @@ do
         frame:SetSize(16, 16)
         frame.Indicator = frame:CreateTexture(nil, "BACKGROUND")
         frame.Indicator:SetAllPoints()
-        frame.Indicator:SetColorTexture(0.3, 0.3, 0.3)
+        frame.Indicator:SetTexture(0.3, 0.3, 0.3)
         frame.Icon = frame:CreateTexture(nil, "ARTWORK")
         frame.Icon:SetAllPoints()
         frame.Icon:SetTexture(386863)
@@ -7884,10 +7893,10 @@ do
         end
     end
 
-    local LOG_GUILD_NEWS_TYPES = {
+    local LOG_GUILD_NEWS_TYPES = NEWS_ITEM_LOOTED and {
         [NEWS_ITEM_LOOTED] = 1,
         [NEWS_LEGENDARY_LOOTED] = 1,
-    }
+    } or {}
 
     local function CanLogItem(itemLink, itemType, itemQuality, itemLinkFilter)
         if itemType == "currency" then
@@ -8778,7 +8787,9 @@ do
         configScrollFrame:SetHeight(475)
         configScrollFrame:EnableMouseWheel(true)
         configScrollFrame:SetClampedToScreen(true)
-        configScrollFrame:SetClipsChildren(true)
+        if configScrollFrame.SetClipsChildren then
+            configScrollFrame:SetClipsChildren(true)
+        end
 
         local configButtonFrame = CreateFrame("Frame", nil, configParentFrame) ---@diagnostic disable-line: param-type-mismatch
         configButtonFrame:SetPoint("TOPLEFT", configScrollFrame, "BOTTOMLEFT", 0, -10)
@@ -8992,7 +9003,7 @@ do
 
             widget.bg = widget:CreateTexture()
             widget.bg:SetAllPoints()
-            widget.bg:SetColorTexture(0, 0, 0, 0.5)
+            widget.bg:SetTexture(0, 0, 0, 0.5)
 
             widget.text = widget:CreateFontString(nil, nil, "GameFontNormal")
             widget.text:SetPoint("LEFT", 8, 0)
@@ -9321,7 +9332,7 @@ do
                 height = height + children[i]:GetHeight() + 3.5
             end
 
-            configSliderFrame:SetMinMaxValues(1, height - 440)
+            configSliderFrame:SetMinMaxValues(1, max(1, height - 440))
             configFrame:SetHeight(height)
 
             -- adjust frame width dynamically (add padding based on the largest option label string)
