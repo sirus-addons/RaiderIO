@@ -1,0 +1,13 @@
+{
+    "Lua.diagnostics.disable": [
+        "undefined-global",
+        "undefined-field",
+        "unbalanced-assignments",
+        "redundant-parameter",
+        "assign-type-mismatch"
+    ],
+    "Lua.workspace.ignoreDir": [
+        ".vscode",
+        "db"
+    ]
+}
