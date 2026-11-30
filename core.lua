@@ -1,5 +1,3 @@
-if WOW_PROJECT_ID ~= WOW_PROJECT_MAINLINE then return end
-
 local addonName = ... ---@type string @The name of the addon.
 local ns = select(2, ...) ---@type ns @The addon namespace.
 local L = ns.L
@@ -394,17 +392,6 @@ do
     ---@return Character<string, CharacterCollection>
     function ns:GetClientData()
         return ns.CLIENT_CHARACTERS
-    end
-
-    ---@class ScoreColor
-    ---@field public score number
-    ---@field public color number[]
-
-    ---@class ScoreColorCollection
-
-    ---@return ScoreColorCollection<number, ScoreColor>
-    function ns:GetClientColorData()
-        return ns.CLIENT_COLORS
     end
 
     ---@class GuildProfile
