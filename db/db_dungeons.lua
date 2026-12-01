@@ -75,28 +75,3 @@ ns.dungeons = {
         ["shortName"] = "GMBT",
     }
 }
-
--- Raid listing sorted by id
-ns.raids = {
-	[1] = {
-		["id"] = 13224,
-		["instance_map_id"] = 2296,
-		["lfd_activity_ids"] = { 720, 721, 722 },
-		["name"] = "Fated Castle Nathria",
-		["shortName"] = "FCN",
-	},
-	[2] = {
-		["id"] = 13561,
-		["instance_map_id"] = 2450,
-		["lfd_activity_ids"] = { 743, 744, 745 },
-		["name"] = "Fated Sanctum of Domination",
-		["shortName"] = "FSOD",
-	},
-	[3] = {
-		["id"] = 13742,
-		["instance_map_id"] = 2481,
-		["lfd_activity_ids"] = { 1020, 1021, 1022 },
-		["name"] = "Fated Sepulcher of the First Ones",
-		["shortName"] = "FSFO",
-	}
-}

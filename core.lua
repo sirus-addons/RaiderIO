@@ -31,7 +31,6 @@ do
     ---@field public ROLE_ICONS RoleIcons @Collection of roles and their icons
     ---@field public KEYSTONE_LEVEL_PATTERN table<number, string> @Table over patterns matching keystone levels in strings
     ---@field public KEYSTONE_LEVEL_TO_SCORE table<number, number> @Table over keystone levels and the base score for that level
-    ---@field public RAID_DIFFICULTY table<number, RaidDifficulty> @Table of 1=normal, 2=heroic, 3=mythic difficulties and their names and colors
     ---@field public PREVIOUS_SEASON_SCORE_RELEVANCE_THRESHOLD number @Threshold that current season must surpass from previous season to be considered better and shown as primary in addon
     ---@field public PREVIOUS_SEASON_MAIN_SCORE_RELEVANCE_THRESHOLD number @Threshold that current season current character must surpass from previous season main to be considered better and shown as primary in addon
     ---@field public CUSTOM_ICONS table<string, table<string, CustomIcon>> @Map over custom icons separated by file. Each icon supports a custom metatable for request handling
@@ -229,35 +228,6 @@ do
         [30] = 200
     }
 
-    ---@class RaidDifficultyColor : table
-    ---@field public pos1 number @red (0-1.0) - this table can be unpacked to get r, g, b
-    ---@field public pos2 number @green (0-1.0) - this table can be unpacked to get r, g, b
-    ---@field public pos3 number @blue (0-1.0) - this table can be unpacked to get r, g, b
-    ---@field public hex string @hex (000000-ffffff) - this table can be unpacked to get r, g, b
-
-    ---@class RaidDifficulty
-    ---@field public suffix string
-    ---@field public name string
-    ---@field public color RaidDifficultyColor
-
-    ns.RAID_DIFFICULTY = {
-        [1] = {
-            suffix = L.RAID_DIFFICULTY_SUFFIX_NORMAL,
-            name = L.RAID_DIFFICULTY_NAME_NORMAL,
-            color = { 0.12, 1.00, 0.00, hex = "1eff00" }
-        },
-        [2] = {
-            suffix = L.RAID_DIFFICULTY_SUFFIX_HEROIC,
-            name = L.RAID_DIFFICULTY_NAME_HEROIC,
-            color = { 0.00, 0.44, 0.87, hex = "0070dd" }
-        },
-        [3] = {
-            suffix = L.RAID_DIFFICULTY_SUFFIX_MYTHIC,
-            name = L.RAID_DIFFICULTY_NAME_MYTHIC,
-            color = { 0.64, 0.21, 0.93, hex = "a335ee" }
-        }
-    }
-
 end
 
 -- data.lua (ns)
@@ -271,12 +241,10 @@ do
     ---@field public name string
     ---@field public shortName string
     ---@field public shortNameLocale string @Assigned dynamically based on the user preference regarding the short dungeon names.
-    ---@field public index number @Assigned dynamically based on the index of the dungeon/raid in the table.
+    ---@field public index number @Assigned dynamically based on the index of the dungeon in the table.
 
     ---@class Dungeon : DungeonInstance
     ---@field public keystone_instance number
-
-    ---@class DungeonRaid : DungeonInstance
 
     ---@type Dungeon[]
     local DUNGEONS = ns.DUNGEONS or ns.dungeons -- DEPRECATED: ns.dungeons
@@ -286,22 +254,9 @@ do
         dungeon.index = i
     end
 
-    ---@type DungeonRaid[]
-    local RAIDS = ns.RAIDS or ns.raids -- DEPRECATED: ns.raids
-
-    for i = 1, #RAIDS do
-        local raid = RAIDS[i] ---@type DungeonRaid
-        raid.index = i
-    end
-
     ---@return Dungeon[]
     function ns:GetDungeonData()
         return DUNGEONS
-    end
-
-    ---@return DungeonRaid[]
-    function ns:GetDungeonRaidData()
-        return RAIDS
     end
 
     ---@class ScoreStatsCollection
@@ -671,7 +626,6 @@ do
         disableScoreColors = false,
         showRaiderIOProfile = true,
         hidePersonalRaiderIOProfile = false,
-        showRaidEncountersInProfile = true,
         enableProfileModifier = true,
         inverseProfileModifier = false,
         positionProfileAuto = true,
@@ -734,19 +688,11 @@ do
     local config = ns:GetModule("Config") ---@type ConfigModule
 
     local DUNGEONS = ns:GetDungeonData()
-    local RAIDS = ns:GetDungeonRaidData()
 
     local SORTED_DUNGEONS = {} ---@type Dungeon[]
     do
         for i = 1, #DUNGEONS do
             SORTED_DUNGEONS[i] = DUNGEONS[i]
-        end
-    end
-
-    local SORTED_RAIDS = {} ---@type DungeonRaid[]
-    do
-        for i = 1, #RAIDS do
-            SORTED_RAIDS[i] = RAIDS[i]
         end
     end
 
@@ -764,21 +710,12 @@ do
                 dungeon.shortNameLocale = L["DUNGEON_SHORT_NAME_" .. dungeon.shortName] or dungeon.shortName
             end
         end
-        for i = 1, #RAIDS do
-            local raid = RAIDS[i]
-            if useEnglishAbbreviations then
-                raid.shortNameLocale = raid.shortName
-            else
-                raid.shortNameLocale = raid.shortName -- TODO: L["RAID_SHORT_NAME_" .. raid.shortName]
-            end
-        end
-        ---@param a Dungeon|DungeonRaid
-        ---@param b Dungeon|DungeonRaid
+        ---@param a Dungeon
+        ---@param b Dungeon
         local function SortByLocaleName(a, b)
             return a.shortNameLocale < b.shortNameLocale
         end
         table.sort(SORTED_DUNGEONS, SortByLocaleName)
-        table.sort(SORTED_RAIDS, SortByLocaleName)
     end
     callback:RegisterEvent(OnSettingsChanged, "RAIDERIO_CONFIG_READY")
     callback:RegisterEvent(OnSettingsChanged, "RAIDERIO_SETTINGS_SAVED")
@@ -834,59 +771,6 @@ do
     ---@return Dungeon|nil
     function util:GetDungeonByShortName(name)
         return util:GetDungeonByKeyValue("shortName", name) or util:GetDungeonByKeyValue("shortNameLocale", name)
-    end
-
-    ---@return DungeonRaid[]
-    function util:GetSortedRaids()
-        return SORTED_RAIDS
-    end
-
-    ---@return DungeonRaid|nil
-    function util:GetRaidByIndex(index)
-        return RAIDS[index]
-    end
-
-    ---@return DungeonRaid|nil
-    function util:GetRaidByLFDActivityID(id)
-        for i = 1, #RAIDS do
-            local raid = RAIDS[i]
-            for j = 1, #raid.lfd_activity_ids do
-                local activityID = raid.lfd_activity_ids[j]
-                if activityID == id then
-                    return raid
-                end
-            end
-        end
-    end
-
-    ---@return DungeonRaid|nil
-    function util:GetRaidByKeyValue(key, value)
-        for i = 1, #RAIDS do
-            local raid = RAIDS[i]
-            if raid[key] == value then
-                return raid
-            end
-        end
-    end
-
-    ---@return DungeonRaid|nil
-    function util:GetRaidByID(id)
-        return util:GetRaidByKeyValue("id", id)
-    end
-
-    ---@return DungeonRaid|nil
-    function util:GetRaidByInstanceMapID(id)
-        return util:GetRaidByKeyValue("instance_map_id", id)
-    end
-
-    ---@return DungeonRaid|nil
-    function util:GetRaidByName(name)
-        return util:GetRaidByKeyValue("name", name)
-    end
-
-    ---@return DungeonRaid|nil
-    function util:GetRaidByShortName(name)
-        return util:GetRaidByKeyValue("shortName", name) or util:GetRaidByKeyValue("shortNameLocale", name)
     end
 
     ---@param object Region @Any interface widget object that supports the methods GetScript.
@@ -1117,7 +1001,7 @@ do
     ---@field resultID number
 
     ---@class LFDStatus
-    ---@field dungeon? Dungeon|DungeonRaid
+    ---@field dungeon? Dungeon
     ---@field hosting boolean
     ---@field queued boolean
     ---@field self LFDStatusResult[] @The LFDStatus itself is also a iterable table with the LFDStatusResult entries.
@@ -1133,14 +1017,14 @@ do
         local index = 0
         local activityInfo = C_LFGList.GetActiveEntryInfo()
         if activityInfo and activityInfo.activityID then
-            temp.dungeon = util:GetDungeonByLFDActivityID(activityInfo.activityID) or util:GetRaidByLFDActivityID(activityInfo.activityID)
+            temp.dungeon = util:GetDungeonByLFDActivityID(activityInfo.activityID)
             temp.hosting = true
         end
         local applications = C_LFGList.GetApplications()
         for _, resultID in ipairs(applications) do
             local searchResultInfo = C_LFGList.GetSearchResultInfo(resultID)
             if searchResultInfo and searchResultInfo.activityID and not searchResultInfo.isDelisted then
-                local dungeon = util:GetDungeonByLFDActivityID(searchResultInfo.activityID) or util:GetRaidByLFDActivityID(searchResultInfo.activityID)
+                local dungeon = util:GetDungeonByLFDActivityID(searchResultInfo.activityID)
                 if dungeon then
                     local _, appStatus, pendingStatus = C_LFGList.GetApplicationInfo(resultID)
                     if not pendingStatus and (appStatus == "applied" or appStatus == "invited") then
@@ -1160,20 +1044,20 @@ do
         end
     end
 
-    ---@return Dungeon|DungeonRaid|nil
+    ---@return Dungeon|nil
     function util:GetInstanceStatus()
         local _, instanceType, _, _, _, _, _, instanceMapID = GetInstanceInfo()
         if instanceType ~= "party" then
             return
         end
-        return util:GetDungeonByInstanceMapID(instanceMapID) or util:GetRaidByInstanceMapID(instanceMapID)
+        return util:GetDungeonByInstanceMapID(instanceMapID)
     end
 
     function util:GetLFDStatusForCurrentActivity(activityID)
-        ---@type Dungeon|DungeonRaid|nil
+        ---@type Dungeon|nil
         local focusDungeon
         if activityID then
-            focusDungeon = util:GetDungeonByLFDActivityID(activityID) or util:GetRaidByLFDActivityID(activityID)
+            focusDungeon = util:GetDungeonByLFDActivityID(activityID)
         end
         if not focusDungeon then
             local lfd = util:GetLFDStatus()
@@ -1188,45 +1072,6 @@ do
             end
         end
         return focusDungeon
-    end
-
-    ---@param raid DungeonRaid
-    local function IsRaidFated(raid)
-        if not raid then
-            return
-        end
-        local modInfo = C_ModifiedInstance.GetModifiedInstanceInfoFromMapID(raid.instance_map_id)
-        if not modInfo then
-            return
-        end
-        if modInfo.uiTextureKit ~= "ui-ej-icon-empoweredraid" then
-            return
-        end
-        return modInfo.uiTextureKit
-    end
-
-    ---@param raid DungeonRaid
-    function util:IsRaidFated(raid)
-        return IsRaidFated(raid)
-    end
-
-    ---@param asMap? boolean
-    function util:GetFatedRaids(asMap)
-        local raids = {} ---@type DungeonRaid[]
-        local index = 0
-        for i = 1, #RAIDS do
-            local raid = RAIDS[i]
-            local fated = IsRaidFated(raid)
-            if fated then
-                if asMap then
-                    raids[raid] = fated or ""
-                else
-                    index = index + 1
-                    raids[index] = raid
-                end
-            end
-        end
-        return raids
     end
 
     local SCORE_TIER = ns:GetScoreTiersData()
@@ -1386,15 +1231,6 @@ do
     local provider = ns:NewModule("Provider") ---@type ProviderModule
     local callback = ns:GetModule("Callback") ---@type CallbackModule
     local util = ns:GetModule("Util") ---@type UtilModule
-
-    ---@class DatabaseRaid
-    ---@field public id number
-    ---@field public mapId number
-    ---@field public ordinal number
-    ---@field public name string
-    ---@field public shortName string
-    ---@field public bossCount number
-    ---@field public dungeon? DungeonRaid
 
     -- TODO: can this be part of the provider? we can see if we can make a more dynamic system
     ---@class OrderedRolesItem
@@ -1736,247 +1572,6 @@ do
         }
     end
 
-    ---@class DataProviderRaidProgress
-    ---@field public progressCount number
-    ---@field public difficulty number
-    ---@field public killsPerBoss number[]
-    ---@field public raid DatabaseRaid
-
-    ---@class DataProviderRaidProfile
-    ---@field public currentRaids? DatabaseRaid[]
-    ---@field public hasRenderableData boolean @True if we have any actual data to render in the tooltip without the profile appearing incomplete or empty.
-    ---@field public progress DataProviderRaidProgress[]
-    ---@field public mainProgress? DataProviderRaidProgress[]
-    ---@field public previousProgress? DataProviderRaidProgress[]
-    ---@field public sortedProgress SortedRaidProgress[]
-    ---@field public raidProgress RaidProgress[]
-
-    ---@class SortedRaidProgress
-    ---@field public obsolete boolean If this evaluates truthy we hide it unless tooltip is expanded on purpose.
-    ---@field public tier number Weighted number based on current or previous raid, difficulty and boss kill count.
-    ---@field public isProgress boolean
-    ---@field public isProgressPrev boolean
-    ---@field public isMainProgress boolean
-    ---@field public progress DataProviderRaidProgress
-
-    ---@class RaidProgress
-    ---@field public current boolean
-    ---@field public raid DatabaseRaid
-    ---@field public progress RaidProgressGroup[]
-    ---@field public isMainProgress boolean
-
-    ---@class RaidProgressGroup
-    ---@field public difficulty number
-    ---@field public progress RaidProgressBossInfo[]
-    ---@field public kills number
-    ---@field public cleared boolean
-    ---@field public obsolete boolean
-
-    ---@class RaidProgressBossInfo
-    ---@field public difficulty number
-    ---@field public index number
-    ---@field public count number
-    ---@field public killed boolean
-
-    ---@class RaidProgressExtended
-    ---@field public progress RaidProgress
-    ---@field public focused boolean @`true` if the raid is focused due to LFD status or instance location, otherwise `false`.
-    ---@field public fated? string @The fated `texture` if the raid is fated, otherwise `nil` if it's not. Requires to append `-small` or `-large` at the end of the atlas string for it to resolve into a proper texture.
-    ---@field public show boolean @Dynamically assigned based on the situation. It's set to `true` to display the line in the tooltip, otherwise `false` to hide.
-
-    ---@param a SortedRaidProgress
-    ---@param b SortedRaidProgress
-    local function SortRaidProgress(a, b)
-        return a.tier < b.tier
-    end
-
-    ---@param a SortedRaidProgress
-    ---@param b SortedRaidProgress
-    local function SortRaidProgressMainLast(a, b)
-        if a.isMainProgress == b.isMainProgress then
-            return a.tier < b.tier
-        end
-        return not a.isMainProgress and b.isMainProgress
-    end
-
-    ---@param a RaidProgress
-    ---@param b RaidProgress
-    local function SortRaidProgressByOrdinal(a, b)
-        return a.raid.ordinal < b.raid.ordinal
-    end
-
-    ---@param a RaidProgressGroup
-    ---@param b RaidProgressGroup
-    local function SortRaidProgressGroupByDifficulty(a, b)
-        return a.difficulty < b.difficulty
-    end
-
-    ---@param results DataProviderRaidProfile
-    ---@param currentRaids DatabaseRaid[]
-    ---@param previousRaids DatabaseRaid[]
-    local function SummarizeRaidProgress(results, currentRaids, previousRaids)
-        local sortedProgress = results.sortedProgress
-        local raidProgress = results.raidProgress
-        ---@param isMainProgress boolean
-        local function populateRaidProgress(isMainProgress)
-            for raidsIndex, raids in ipairs({ currentRaids, previousRaids }) do
-                local isCurrentRaid = raidsIndex == 1
-                for i = 1, #raids do
-                    local raid = raids[i]
-                    ---@type RaidProgress
-                    local raidProg = {
-                        current = isCurrentRaid,
-                        raid = raid,
-                        progress = {},
-                        isMainProgress = false,
-                    }
-                    local diffToIndexMap = {} ---@type number[]
-                    local diffNextIndex = 1
-                    ---@param difficulty number
-                    ---@param index number
-                    ---@param count number
-                    local function appendBossInfo(difficulty, index, count)
-                        ---@type RaidProgressBossInfo
-                        local bossInfo = {
-                            difficulty = difficulty,
-                            index = index,
-                            count = count,
-                            killed = count > 0,
-                        }
-                        local diffIndex = diffToIndexMap[bossInfo.difficulty]
-                        if not diffIndex then
-                            diffIndex = diffNextIndex
-                            diffNextIndex = diffNextIndex + 1
-                            diffToIndexMap[bossInfo.difficulty] = diffIndex
-                        end
-                        local diffGroup = raidProg.progress[diffIndex]
-                        if not diffGroup then
-                            ---@type RaidProgressGroup
-                            diffGroup = {
-                                difficulty = difficulty,
-                                progress = {},
-                            }
-                            raidProg.progress[diffIndex] = diffGroup
-                        end
-                        diffGroup.progress[#diffGroup.progress + 1] = bossInfo
-                    end
-                    for j = 1, #sortedProgress do
-                        local prog = sortedProgress[j]
-                        local progProgress = prog.progress
-                        if progProgress.raid == raid and (not not isMainProgress == not not prog.isMainProgress) and (isMainProgress or ((isCurrentRaid and prog.isProgress) or (not isCurrentRaid and prog.isProgressPrev))) then
-                            if prog.isMainProgress then
-                                raidProg.isMainProgress = true
-                            end
-                            if progProgress.killsPerBoss then
-                                for k = 1, #progProgress.killsPerBoss do
-                                    local killsPerBoss = progProgress.killsPerBoss[k]
-                                    appendBossInfo(progProgress.difficulty, k, killsPerBoss)
-                                end
-                            else
-                                for k = 1, progProgress.raid.bossCount do
-                                    local killsPerBoss = progProgress.progressCount >= k and 1 or 0
-                                    appendBossInfo(progProgress.difficulty, k, killsPerBoss)
-                                end
-                            end
-                        end
-                    end
-                    if raidProg.progress[2] then
-                        table.sort(raidProg.progress, SortRaidProgressGroupByDifficulty)
-                    end
-                    for j = #raidProg.progress, 1, -1 do
-                        local group = raidProg.progress[j]
-                        local bossKills = 0
-                        for _, bossInfo in ipairs(group.progress) do
-                            if bossInfo.killed then
-                                bossKills = bossKills + 1
-                            end
-                        end
-                        group.kills = bossKills
-                        group.cleared = bossKills == raidProg.raid.bossCount
-                        local nextGroup = raidProg.progress[j + 1]
-                        group.obsolete = not not (nextGroup and (nextGroup.obsolete or nextGroup.cleared))
-                    end
-                    if raidProg.progress[1] then
-                        raidProgress[#raidProgress + 1] = raidProg
-                    end
-                end
-            end
-        end
-        populateRaidProgress(false)
-        populateRaidProgress(true)
-        if raidProgress[2] then
-            table.sort(raidProgress, SortRaidProgressByOrdinal)
-        end
-    end
-
-    ---@param results DataProviderRaidProfile
-    ---@param currentRaids DatabaseRaid[]
-    ---@param previousRaids DatabaseRaid[]
-    local function ApplySortedRaidProgress(results, currentRaids, previousRaids)
-        results.currentRaids = currentRaids
-        results.sortedProgress = {}
-        results.raidProgress = {}
-        results.hasRenderableData = false
-        if results.progress then
-            for i = 1, #results.progress do
-                local prog = results.progress[i]
-                results.sortedProgress[#results.sortedProgress + 1] = {
-                    tier = 1000000 + prog.raid.ordinal * 10000 + (3 - prog.difficulty) * 100 + (99 - prog.progressCount),
-                    progress = prog,
-                    isProgress = true
-                }
-            end
-        end
-        if results.mainProgress then
-            for i = 1, #results.mainProgress do
-                local prog = results.mainProgress[i]
-                results.sortedProgress[#results.sortedProgress + 1] = {
-                    tier = 1000000 + prog.raid.ordinal * 10000 + (3 - prog.difficulty) * 100 + (99 - prog.progressCount),
-                    progress = prog,
-                    isMainProgress = true
-                }
-            end
-        end
-        if results.previousProgress then
-            for i = 1, #results.previousProgress do
-                local prog = results.previousProgress[i]
-                results.sortedProgress[#results.sortedProgress + 1] = {
-                    tier = 2000000 + prog.raid.ordinal * 10000 + (3 - prog.difficulty) * 100 + (99 - prog.progressCount),
-                    progress = prog,
-                    isProgressPrev = true
-                }
-            end
-        end
-        table.sort(results.sortedProgress, SortRaidProgress)
-        for i = 2, #results.sortedProgress do
-            local prog = results.sortedProgress[i]
-            local prevProg = results.sortedProgress[i - 1]
-            if prevProg.obsolete then
-                prog.obsolete = true
-            elseif prog.progress.raid == prevProg.progress.raid then
-                if prevProg.progress.difficulty >= prog.progress.difficulty and prevProg.progress.progressCount >= prog.progress.progressCount then
-                    prog.obsolete = true
-                end
-            elseif prog.tier > prevProg.tier then
-                if prevProg.progress.progressCount > 0 then
-                    prog.obsolete = true
-                end
-            end
-        end
-        table.sort(results.sortedProgress, SortRaidProgressMainLast)
-        if results.sortedProgress[1] then
-            results.sortedProgress[1].obsolete = false
-        end
-        for i = 1, #results.sortedProgress do
-            local prog = results.sortedProgress[i]
-            if not prog.obsolete and prog.progress.progressCount > 0 then
-                results.hasRenderableData = true
-                break
-            end
-        end
-        SummarizeRaidProgress(results, currentRaids, previousRaids)
-    end
-
     ---@class DataProviderCharacterProfile
     ---@field public success boolean
     ---@field public guid string @Unique string `region faction realm name`
@@ -1985,7 +1580,6 @@ do
     ---@field public faction number
     ---@field public region string
     ---@field public mythicKeystoneProfile DataProviderMythicKeystoneProfile
-    ---@field public raidProfile DataProviderRaidProfile
 
     -- cache profiles for re-use after first query
     ---@type DataProviderCharacterProfile[]
@@ -2366,7 +1960,6 @@ do
         MOD_STICKY = 8,
         -- data types to include
         MYTHIC_KEYSTONE = 16,
-        RAID = 32,
         -- tooltip types
         UNIT_TOOLTIP = 64,
         PROFILE_TOOLTIP = 128,
@@ -2390,8 +1983,8 @@ do
 
     ---@type RenderPreset
     render.Preset = {
-        Unit = bor(render.Flags.MYTHIC_KEYSTONE, render.Flags.RAID, render.Flags.UNIT_TOOLTIP, render.Flags.SHOW_PADDING, render.Flags.SHOW_HEADER, render.Flags.SHOW_FOOTER, render.Flags.SHOW_LFD),
-        Profile = bor(render.Flags.MYTHIC_KEYSTONE, render.Flags.RAID, render.Flags.PROFILE_TOOLTIP, render.Flags.MOD_STICKY, render.Flags.SHOW_PADDING, render.Flags.SHOW_HEADER, render.Flags.SHOW_FOOTER, render.Flags.SHOW_NAME, render.Flags.SHOW_LFD),
+        Unit = bor(render.Flags.MYTHIC_KEYSTONE, render.Flags.UNIT_TOOLTIP, render.Flags.SHOW_PADDING, render.Flags.SHOW_HEADER, render.Flags.SHOW_FOOTER, render.Flags.SHOW_LFD),
+        Profile = bor(render.Flags.MYTHIC_KEYSTONE, render.Flags.PROFILE_TOOLTIP, render.Flags.MOD_STICKY, render.Flags.SHOW_PADDING, render.Flags.SHOW_HEADER, render.Flags.SHOW_FOOTER, render.Flags.SHOW_NAME, render.Flags.SHOW_LFD),
         Keystone = bor(render.Flags.MYTHIC_KEYSTONE, render.Flags.KEYSTONE_TOOLTIP, render.Flags.SHOW_PADDING, render.Flags.SHOW_HEADER, render.Flags.SHOW_LFD),
     }
 
@@ -2695,191 +2288,6 @@ do
         return lines, lineWidth, maxWidth
     end
 
-    ---@type table<DungeonRaid, string>|nil
-    local CACHED_FATED_RAIDS_MAP
-
-    ---@return table<DungeonRaid, string>|nil
-    local function InitCachedFatedRaidsMap()
-        local cache = CACHED_FATED_RAIDS_MAP
-        if cache then
-            return cache
-        end
-        CACHED_FATED_RAIDS_MAP = util:GetFatedRaids(true)
-        cache = CACHED_FATED_RAIDS_MAP
-        if not next(cache) then
-            return
-        end
-        return cache
-    end
-
-    ---@param raids any[]
-    local function CanSortRaids(raids)
-        if not raids or type(raids) ~= "table" then
-            return false
-        end
-        return #raids > 1
-    end
-
-    ---@param raids DatabaseRaid[]
-    local function ProcessFatedRaidsProfile(raids)
-        if not CanSortRaids(raids) then
-            return
-        end
-        local cache = InitCachedFatedRaidsMap()
-        if not cache then
-            return
-        end
-        table.sort(raids, function(a, b)
-            local f1 = a.id ~= a.mapId and cache[a.dungeon] and 1 or 0
-            local f2 = b.id ~= b.mapId and cache[b.dungeon] and 1 or 0
-            if f1 == f2 then
-                return a.ordinal < b.ordinal
-            end
-            return f1 > f2
-        end)
-    end
-
-    ---@param tooltip GameTooltip
-    ---@param raids DatabaseRaid[]
-    ---@param raidProfile DataProviderRaidProfile
-    ---@param state TooltipState
-    ---@param showHeader boolean
-    ---@param showLFD boolean
-    local function AppendRaidProfileToTooltip(tooltip, raids, raidProfile, state, showHeader, showLFD)
-        if not raids then
-            return
-        end
-        local numRaids = #raids
-        if numRaids < 1 then
-            return
-        end
-        local sortedRaids = {} ---@type DatabaseRaid[]
-        for i = 1, numRaids do
-            sortedRaids[i] = raids[i]
-        end
-        ProcessFatedRaidsProfile(sortedRaids)
-        if showHeader and numRaids == 1 then
-            tooltip:AddLine(L.RAID_ENCOUNTERS_DEFEATED_TITLE, 1, 0.85, 0)
-        end
-        local focusDungeon = false ---@type Dungeon|DungeonRaid|nil|false
-        for i = 1, numRaids do
-            local raid = sortedRaids[i]
-            if showHeader and numRaids > 1 then
-                if showLFD and focusDungeon == false then
-                    focusDungeon = util:GetLFDStatusForCurrentActivity(state.args and state.args.activityID)
-                end
-                local focused = focusDungeon and focusDungeon == raid.dungeon
-                local fated = raid.id and raid.id ~= raid.mapId and util:IsRaidFated(raid.dungeon)
-                local r, g, b = 1, 0.85, 0
-                if focused then
-                    r, g, b = 0, 1, 0
-                end
-                local fatedTexture = fated and format("|A:%s-small:0:0:0:1|a", fated) or ""
-                tooltip:AddLine(format("%s %s", raid.name, fatedTexture), r, g, b) -- TODO: raid.dungeon?.nameLocale
-            end
-            for j = 1, raid.bossCount do
-                local progressFound = false
-                for k = 1, #raidProfile.progress do
-                    local progress = raidProfile.progress[k]
-                    if raid == progress.raid then
-                        local bossKills = progress.killsPerBoss[j]
-                        if bossKills > 0 then
-                            progressFound = true
-                            local difficulty = ns.RAID_DIFFICULTY[progress.difficulty]
-                            tooltip:AddDoubleLine(format("|cff%s%s|r %s", difficulty.color.hex, difficulty.suffix, L[format("RAID_BOSS_%s_%d", raid.shortName, j)]), bossKills, 1, 1, 1, 1, 1, 1)
-                        end
-                        if progressFound then
-                            break
-                        end
-                    end
-                end
-                if not progressFound then
-                    tooltip:AddDoubleLine(L[format("RAID_BOSS_%s_%d", raid.shortName, j)], "-", 0.5, 0.5, 0.5, 0.5, 0.5, 0.5)
-                end
-            end
-        end
-    end
-
-    ---@param raidProgress RaidProgress[]
-    local function ProcessFatedRaids(raidProgress)
-        if not CanSortRaids(raidProgress) then
-            return
-        end
-        local cache = InitCachedFatedRaidsMap()
-        if not cache then
-            return
-        end
-        table.sort(raidProgress, function(a, b)
-            if not a.isMainProgress ~= not b.isMainProgress then
-                return not a.isMainProgress and b.isMainProgress
-            end
-            local r1 = a.raid
-            local r2 = b.raid
-            local f1 = a.current and cache[r1.dungeon] and 1 or 0
-            local f2 = b.current and cache[r2.dungeon] and 1 or 0
-            if f1 == f2 then
-                return r1.ordinal < r2.ordinal
-            end
-            return f1 > f2
-        end)
-    end
-
-    ---@param tooltip GameTooltip
-    ---@param raidProfile DataProviderRaidProfile
-    ---@param state TooltipState
-    ---@param hasModOrSticky boolean
-    ---@param showLFD boolean
-    local function AppendRaidProgressToTooltip(tooltip, raidProfile, state, hasModOrSticky, showLFD)
-        local raidProgress = raidProfile.raidProgress
-        ProcessFatedRaids(raidProgress)
-        local focusDungeon = showLFD and util:GetLFDStatusForCurrentActivity(state.args and state.args.activityID)
-        local raidGroups = {} ---@type RaidProgressExtended[]
-        local hasShown = false ---@type boolean|nil
-        for i = 1, #raidProgress do
-            local progress = raidProgress[i]
-            ---@type RaidProgressExtended
-            local raidGroup = {
-                progress = progress,
-            }
-            raidGroups[i] = raidGroup
-            local groupProgress = raidGroup.progress
-            raidGroup.focused = focusDungeon and focusDungeon == groupProgress.raid.dungeon
-            if groupProgress.current then
-                raidGroup.fated = util:IsRaidFated(groupProgress.raid.dungeon)
-            else
-                raidGroup.fated = nil
-            end
-            raidGroup.show = not not (hasModOrSticky or (groupProgress.progress[1] and (raidGroup.focused or raidGroup.fated)))
-            hasShown = hasShown or raidGroup.show
-        end
-        for i = 1, #raidGroups do
-            local raidGroup = raidGroups[i]
-            if raidGroup.show or hasShown == false then
-                local groupProgress = raidGroup.progress
-                local tempIndex = 0
-                local temp = {}
-                for j = 1, #groupProgress.progress do
-                    local group = groupProgress.progress[j]
-                    if not group.obsolete then
-                        hasShown = nil
-                        local raidDiff = ns.RAID_DIFFICULTY[group.difficulty]
-                        tempIndex = tempIndex + 1
-                        temp[tempIndex] = format("|cff%s%s|r %d/%d", raidDiff.color.hex, raidDiff.suffix, group.kills, groupProgress.raid.bossCount)
-                    end
-                end
-                if tempIndex > 0 then
-                    local r, g, b = 1, 1, 1
-                    if raidGroup.focused then
-                        r, g, b = 0, 1, 0
-                    end
-                    local prefixText = groupProgress.isMainProgress and format("%s ", L.MAINS_RAID_PROGRESS) or ""
-                    local fatedTexture = raidGroup.fated and format("|A:%s-small:0:0:0:1|a", raidGroup.fated) or ""
-                    tooltip:AddDoubleLine(format("%s%s %s", prefixText, groupProgress.raid.shortName, fatedTexture), table.concat(temp, " "), r, g, b, 1, 1, 1) -- TODO: groupProgress.raid.dungeon?.shortNameLocale
-                end
-            end
-        end
-    end
-
     ---@param tooltip GameTooltip
     ---@param state TooltipState
     function render:UpdateTooltip(tooltip, state)
@@ -2892,12 +2300,8 @@ do
             local profile = provider:GetProfile(state.name, state.realm, state.region)
             if profile then
                 local keystoneProfile = profile.mythicKeystoneProfile
-                local raidProfile = profile.raidProfile
                 local isExtendedProfile = Has(state.options, render.Flags.PROFILE_TOOLTIP)
                 local isKeystoneBlockShown = keystoneProfile and (isExtendedProfile or keystoneProfile.hasRenderableData)
-                local showRaidEncounters = config:Get("showRaidEncountersInProfile")
-                local isRaidBlockShown = raidProfile and ((isExtendedProfile and showRaidEncounters) or raidProfile.hasRenderableData) and (not isExtendedProfile or showRaidEncounters)
-                local isAnyBlockShown = isKeystoneBlockShown or isRaidBlockShown
                 local isUnitTooltip = Has(state.options, render.Flags.UNIT_TOOLTIP)
                 local hasMod = Has(state.options, render.Flags.MOD)
                 local hasModSticky = Has(state.options, render.Flags.MOD_STICKY)
@@ -2905,7 +2309,7 @@ do
                 local showPadding = Has(state.options, render.Flags.SHOW_PADDING)
                 local showName = Has(state.options, render.Flags.SHOW_NAME)
                 local showLFD = Has(state.options, render.Flags.SHOW_LFD)
-                if isAnyBlockShown then
+                if isKeystoneBlockShown then
                     if isUnitTooltip then
                         if showPadding then
                             tooltip:AddLine(" ")
@@ -2921,8 +2325,6 @@ do
                             tooltip:AddLine(" ")
                         end
                     end
-                end
-                if isKeystoneBlockShown then
                     local headlineMode = config:Get("mplusHeadlineMode")
                     if showHeader then
                         if headlineMode == ns.HEADLINE_MODE.BEST_SEASON then
@@ -3021,21 +2423,6 @@ do
                                 end
                             end
                         end
-                    end
-                end
-                if isRaidBlockShown then
-                    if showPadding and isKeystoneBlockShown then
-                        tooltip:AddLine(" ")
-                    end
-                    if showHeader and not isExtendedProfile then
-                        tooltip:AddLine(L.RAIDING_DATA_HEADER, 1, 0.85, 0)
-                    end
-                    if isExtendedProfile then
-                        if showRaidEncounters then
-                            AppendRaidProfileToTooltip(tooltip, raidProfile.currentRaids, raidProfile, state, showHeader, showLFD)
-                        end
-                    else
-                        AppendRaidProgressToTooltip(tooltip, raidProfile, state, hasMod or hasModSticky, showLFD)
                     end
                 end
                 -- profile added to tooltip successfully
@@ -4613,7 +4000,6 @@ do
             configOptions:CreateHeadline(L.TOOLTIP_PROFILE)
             configOptions:CreateOptionToggle(L.SHOW_RAIDERIO_PROFILE, L.SHOW_RAIDERIO_PROFILE_DESC, "showRaiderIOProfile")
             configOptions:CreateOptionToggle(L.HIDE_OWN_PROFILE, L.HIDE_OWN_PROFILE_DESC, "hidePersonalRaiderIOProfile")
-            configOptions:CreateOptionToggle(L.SHOW_RAID_ENCOUNTERS_IN_PROFILE, L.SHOW_RAID_ENCOUNTERS_IN_PROFILE_DESC, "showRaidEncountersInProfile")
             configOptions:CreateOptionToggle(L.SHOW_LEADER_PROFILE, L.SHOW_LEADER_PROFILE_DESC, "enableProfileModifier")
             configOptions:CreateOptionToggle(L.INVERSE_PROFILE_MODIFIER, L.INVERSE_PROFILE_MODIFIER_DESC, "inverseProfileModifier")
             configOptions:CreateOptionToggle(L.ENABLE_AUTO_FRAME_POSITION, L.ENABLE_AUTO_FRAME_POSITION_DESC, "positionProfileAuto")
