@@ -48,11 +48,6 @@ do
     ---@field public KEYSTONE_AFFIX_SCHEDULE number[] @Maps each weekly rotation, primarily for Tyrannical (`9`) and Fortified (`10`) tracking
     ---@field public KEYSTONE_AFFIX_INTERNAL table<number, string> @Maps each affix ID to a internal string version like `tyrannical` (`9`) and `fortified` (`10`)
     ---@field public KEYSTONE_AFFIX_TEXTURE table<number, string> @Maps each affix to a texture string Tyrannical (`9`/`-9`) and Fortified (`10`/`-10`)
-    ---@field public RECRUITMENT_ENTITY_TYPES table<string, number> @Table over recruitment entity types.
-    ---@field public RECRUITMENT_ENTITY_TYPE_URL_SUFFIX table<number, string> @Table over recruitment entity type profile url suffixes.
-    ---@field public RECRUITMENT_ACTIVITY_TYPES table<string, number> @Table over recruitment activity types.
-    ---@field public RECRUITMENT_ACTIVITY_TYPE_ICONS table<number, string|number> @Table over recruitment activity type icons.
-    ---@field public RECRUITMENT_ROLE_ICONS table<string, string> @Table over recruitment role icons.
 
     ns.Print = function(text, r, g, b, ...)
         r, g, b = r or 1, g or 1, b or 0
@@ -69,7 +64,7 @@ do
     ns.PLAYER_FACTION_TEXT = nil
     ns.OUTDATED_CUTOFF = 86400 * 3 -- number of seconds before we start warning about stale data (warning the user should update their addon)
     ns.OUTDATED_BLOCK_CUTOFF = 86400 * 7 -- number of seconds before we hide the data (block showing score as its most likely inaccurate)
-    ns.PROVIDER_DATA_TYPE = {MythicKeystone = 1, Raid = 2, Recruitment = 3, PvP = 4}
+    ns.PROVIDER_DATA_TYPE = {MythicKeystone = 1, Raid = 2}
     ns.LOOKUP_MAX_SIZE = floor(2^18-1)
     ns.CURRENT_SEASON = 1
     ns.RAIDERIO_ADDON_DOWNLOAD_URL = "https://rio.gg/addon"
@@ -319,40 +314,6 @@ do
         }
     }
 
-    ns.RECRUITMENT_ENTITY_TYPES = {
-        character = 0,
-        guild = 1,
-        team = 2
-    }
-
-    ns.RECRUITMENT_ENTITY_TYPE_URL_SUFFIX = {
-        [ns.RECRUITMENT_ENTITY_TYPES.guild] = "guild-recruitment",
-        [ns.RECRUITMENT_ENTITY_TYPES.character] = "recruitment",
-        [ns.RECRUITMENT_ENTITY_TYPES.team] = "team-recruitment"
-    }
-
-    ns.RECRUITMENT_ACTIVITY_TYPES = {
-        guildraids = 0,
-        guildpvp = 1,
-        guildsocial = 2,
-        guildkeystone = 3,
-        teamkeystone = 4
-    }
-
-    ns.RECRUITMENT_ACTIVITY_TYPE_ICONS = {
-        [ns.RECRUITMENT_ACTIVITY_TYPES.guildraids] = 4062765, -- achievement_raid_torghastraid
-        [ns.RECRUITMENT_ACTIVITY_TYPES.guildpvp] = 236329, -- achievement_arena_2v2_7
-        [ns.RECRUITMENT_ACTIVITY_TYPES.guildsocial] = 1495827, -- inv_7xp_inscription_talenttome01
-        [ns.RECRUITMENT_ACTIVITY_TYPES.guildkeystone] = 255346, -- achievement_dungeon_gloryoftheraider
-        [ns.RECRUITMENT_ACTIVITY_TYPES.teamkeystone] = 255345 -- achievement_dungeon_gloryofthehero
-    }
-
-    ns.RECRUITMENT_ROLE_ICONS = {
-        dps = "|T2202478:14:16:0:0:128:32:0:32:2:30|t",
-        healer = "|T2202478:14:16:0:0:128:32:33:65:2:30|t",
-        tank = "|T2202478:14:16:0:0:128:32:67:99:2:30|t"
-    }
-
 end
 
 -- data.lua (ns)
@@ -508,17 +469,6 @@ do
     ---@return ScoreTiersSimpleCollection<number, ScoreTierSimple>
     function ns:GetScoreTiersSimplePrevData()
         return ns.SCORE_TIERS_SIMPLE_PREV or ns.previousScoreTiersSimple -- DEPRECATED: ns.previousScoreTiersSimple
-    end
-
-    ---@class RecruitmentTitle
-    ---@field public [1] string
-    ---@field public [2] number?
-
-    ---@class RecruitmentTitlesCollection
-
-    ---@return RecruitmentTitlesCollection<number, RecruitmentTitle>
-    function ns:GetRecruitmentTitles()
-        return ns.CUSTOM_TITLES
     end
 
 end
@@ -1733,7 +1683,7 @@ do
 
     ---@class DataProvider : DataProviderRaid
     ---@field public name string
-    ---@field public data number @1 (mythic_keystone), 2 (raid), 3 (recruitment), 4 (pvp)
+    ---@field public data number @1 (mythic_keystone), 2 (raid)
     ---@field public region string @"eu", "kr", "tw", "us"
     ---@field public date string @"2017-06-03T00:41:07Z"
     ---@field public db table
@@ -1912,19 +1862,6 @@ do
     }
 
     -- TODO: can this be part of the provider? we can see if we can make a more dynamic system
-    local ENCODER_RECRUITMENT_FIELDS = {
-        TITLE                 = 0, -- custom recruitment title index
-        ENTITY_TYPE           = 1, -- character, guild, team
-        -- ACTIVITY_TYPE         = 2, -- guildraids, guildpvp, guildsocial, guildkeystones, teamkeystones
-        ROLES                 = 3, -- dps = 1, healer = 2, tank = 4 (see `ENCODER_RECRUITMENT_ROLES`)
-    }
-    local ENCODER_RECRUITMENT_ROLES = {
-        dps = 1,
-        healer = 2,
-        tank = 4,
-    }
-
-    -- TODO: can this be part of the provider? we can see if we can make a more dynamic system
     local ENCODER_RAIDING_FIELDS = {
         CURRENT_FULL_PROGRESS = 1,
         PREVIOUS_FULL_PROGRESS = 2,
@@ -1964,13 +1901,6 @@ do
             bucket = lookup[bucketID]
             baseOffset = 1 + realmData[1] + (nameIndex - 2) * provider.recordSizeInBytes
             guid = provider.data .. ":" .. provider.region .. ":" .. bucketID .. ":" .. baseOffset
-        elseif provider.data == ns.PROVIDER_DATA_TYPE.Recruitment then
-            local bucketID = 1
-            bucket = lookup[bucketID]
-            baseOffset = 1 + realmData[1] + (nameIndex - 2) * provider.recordSizeInBytes
-            guid = provider.data .. ":" .. provider.region .. ":" .. bucketID .. ":" .. baseOffset
-        elseif provider.data == ns.PROVIDER_DATA_TYPE.PvP then
-            -- TODO
         end
         return bucket, baseOffset, guid, internalName, internalRealm
     end
@@ -2846,57 +2776,6 @@ do
         return results
     end
 
-    ---@class DataProviderRecruitmentProfile
-    ---@field public outdated number|nil @number or nil
-    ---@field public hasRenderableData boolean @True if we have any actual data to render in the tooltip without the profile appearing incomplete or empty.
-    ---@field public titleIndex number
-    ---@field public title RecruitmentTitle
-    ---@field public entityType number @`0` (character), `1` (guild), `2` (team) - use `ns.RECRUITMENT_ENTITY_TYPES` for lookups
-    ---@field public tank? boolean
-    ---@field public healer? boolean
-    ---@field public dps? boolean
-
-    local RECRUITMENT_TITLES = ns:GetRecruitmentTitles()
-
-    ---@param provider DataProvider
-    local function UnpackRecruitmentData(bucket, baseOffset, provider)
-        ---@type DataProviderRecruitmentProfile
-        local results = { outdated = provider.outdated, hasRenderableData = false }
-        local encodingOrder = provider.encodingOrder
-        local bitOffset = (baseOffset - 1) * 8
-        local value
-        for encoderIndex = 1, #encodingOrder do
-            local field = encodingOrder[encoderIndex]
-            if field == ENCODER_RECRUITMENT_FIELDS.TITLE then
-                value, bitOffset = ReadBitsFromString(bucket, bitOffset, 8)
-                results.titleIndex = value
-                results.title = value and RECRUITMENT_TITLES[value]
-            elseif field == ENCODER_RECRUITMENT_FIELDS.ENTITY_TYPE then
-                value, bitOffset = ReadBitsFromString(bucket, bitOffset, 2)
-                results.entityType = value
-            elseif field == ENCODER_RECRUITMENT_FIELDS.ROLES then
-                value, bitOffset = ReadBitsFromString(bucket, bitOffset, 3)
-                results.dps = band(value, ENCODER_RECRUITMENT_ROLES.dps) == ENCODER_RECRUITMENT_ROLES.dps
-                results.healer = band(value, ENCODER_RECRUITMENT_ROLES.healer) == ENCODER_RECRUITMENT_ROLES.healer
-                results.tank = band(value, ENCODER_RECRUITMENT_ROLES.tank) == ENCODER_RECRUITMENT_ROLES.tank
-            end
-        end
-        results.hasRenderableData = results.title and results.entityType and true or false
-        return results
-    end
-
-    ---@class DataProviderPvpProfile
-    ---@field public outdated number|nil @number or nil
-    ---@field public hasRenderableData boolean @True if we have any actual data to render in the tooltip without the profile appearing incomplete or empty.
-
-    ---@param provider DataProvider
-    local function UnpackPvpData(bucket, baseOffset, provider)
-        ---@type DataProviderPvpProfile
-        local results = { outdated = provider.outdated, hasRenderableData = false }
-        -- TODO: NYI
-        return results
-    end
-
     ---@class DataProviderCharacterProfile
     ---@field public success boolean
     ---@field public guid string @Unique string `region faction realm name`
@@ -2906,8 +2785,6 @@ do
     ---@field public region string
     ---@field public mythicKeystoneProfile DataProviderMythicKeystoneProfile
     ---@field public raidProfile DataProviderRaidProfile
-    ---@field public recruitmentProfile DataProviderRecruitmentProfile
-    ---@field public pvpProfile DataProviderPvpProfile
 
     -- cache mythic keystone profiles for re-use after first query
     ---@type DataProviderMythicKeystoneProfile[]
@@ -2916,14 +2793,6 @@ do
     -- cache raid profiles for re-use after first query
     ---@type DataProviderRaidProfile[]
     local raidProfileCache = {}
-
-    -- cache recruitment profiles for re-use after first query
-    ---@type DataProviderRecruitmentProfile[]
-    local recruitmentProfileCache = {}
-
-    -- cache pvp profiles for re-use after first query
-    ---@type DataProviderPvpProfile[]
-    local pvpProfileCache = {}
 
     -- cache profiles for re-use after first query
     ---@type DataProviderCharacterProfile[]
@@ -2968,36 +2837,6 @@ do
         end
         local profile = UnpackRaidData(bucket, baseOffset, provider)
         raidProfileCache[guid] = profile
-        return profile
-    end
-
-    ---@param provider DataProvider
-    local function GetRecruitmentProfile(provider, ...)
-        local bucket, baseOffset, guid = SearchForBucketByName(provider, ...)
-        if not bucket or not baseOffset or not guid then
-            return
-        end
-        local cache = recruitmentProfileCache[guid]
-        if cache then
-            return cache
-        end
-        local profile = UnpackRecruitmentData(bucket, baseOffset, provider)
-        recruitmentProfileCache[guid] = profile
-        return profile
-    end
-
-    ---@param provider DataProvider
-    local function GetPvpProfile(provider, ...)
-        local bucket, baseOffset, guid = SearchForBucketByName(provider, ...)
-        if not bucket or not baseOffset or not guid then
-            return
-        end
-        local cache = pvpProfileCache[guid]
-        if cache then
-            return cache
-        end
-        local profile = UnpackPvpData(bucket, baseOffset, provider)
-        pvpProfileCache[guid] = profile
         return profile
     end
 
@@ -3220,8 +3059,6 @@ do
         end
         local mythicKeystoneProfile ---@type DataProviderMythicKeystoneProfile|nil
         local raidProfile ---@type DataProviderRaidProfile|nil
-        local recruitmentProfile ---@type DataProviderRecruitmentProfile|nil
-        local pvpProfile ---@type DataProviderPvpProfile|nil
         for i = 1, #providers do
             local provider = providers[i]
             if provider.region == region then
@@ -3241,34 +3078,24 @@ do
                         if not raidProfile then
                             raidProfile = GetRaidProfile(provider, lookup, data, name, realm)
                         end
-                    elseif provider.data == ns.PROVIDER_DATA_TYPE.Recruitment then
-                        if not recruitmentProfile then
-                            recruitmentProfile = GetRecruitmentProfile(provider, lookup, data, name, realm)
-                        end
-                    elseif provider.data == ns.PROVIDER_DATA_TYPE.PvP then
-                        if not pvpProfile then
-                            pvpProfile = GetPvpProfile(provider, lookup, data, name, realm)
-                        end
                     end
-                    if mythicKeystoneProfile and raidProfile and pvpProfile then
+                    if mythicKeystoneProfile and raidProfile then
                         break
                     end
                 end
             end
         end
-        if mythicKeystoneProfile and (not mythicKeystoneProfile.hasRenderableData and mythicKeystoneProfile.blocked) and not raidProfile and not recruitmentProfile and not pvpProfile then -- TODO: if we don't use blockedPurged functionality we have to then purge when the data is blocked and no rendering is available instead of checking the blockedPurged property
+        if mythicKeystoneProfile and (not mythicKeystoneProfile.hasRenderableData and mythicKeystoneProfile.blocked) and not raidProfile then -- TODO: if we don't use blockedPurged functionality we have to then purge when the data is blocked and no rendering is available instead of checking the blockedPurged property
             mythicKeystoneProfile = nil
         end
         cache = {
-            success = (mythicKeystoneProfile or raidProfile or recruitmentProfile or pvpProfile) and true or false,
+            success = (mythicKeystoneProfile or raidProfile) and true or false,
             guid = guid,
             name = name,
             realm = realm,
             region = region,
             mythicKeystoneProfile = mythicKeystoneProfile,
-            raidProfile = raidProfile,
-            recruitmentProfile = recruitmentProfile,
-            pvpProfile = pvpProfile
+            raidProfile = raidProfile
         }
         profileCache[guid] = cache
         if not cache.success then
@@ -3314,7 +3141,6 @@ do
     local function OnPlayerEnteringWorld()
         table.wipe(mythicKeystoneProfileCache)
         table.wipe(raidProfileCache)
-        table.wipe(pvpProfileCache)
         table.wipe(profileCache)
         OverridePlayerData()
     end
@@ -4023,17 +3849,13 @@ do
             if profile then
                 local keystoneProfile = profile.mythicKeystoneProfile
                 local raidProfile = profile.raidProfile
-                local recruitmentProfile = profile.recruitmentProfile
-                local pvpProfile = profile.pvpProfile
                 local isExtendedProfile = Has(state.options, render.Flags.PROFILE_TOOLTIP)
                 local isKeystoneBlockShown = keystoneProfile and ((isExtendedProfile or keystoneProfile.hasRenderableData) and not keystoneProfile.blocked)
                 local isBlocked = keystoneProfile and (keystoneProfile.blocked or keystoneProfile.softBlocked)
                 local isOutdated = keystoneProfile and keystoneProfile.outdated
                 local showRaidEncounters = config:Get("showRaidEncountersInProfile")
                 local isRaidBlockShown = raidProfile and ((isExtendedProfile and showRaidEncounters) or raidProfile.hasRenderableData) and (not isExtendedProfile or showRaidEncounters)
-                local isRecruitmentBlockShown = recruitmentProfile and recruitmentProfile.hasRenderableData
-                local isPvpBlockShown = pvpProfile and pvpProfile.hasRenderableData
-                local isAnyBlockShown = isKeystoneBlockShown or isRaidBlockShown or isRecruitmentBlockShown or isPvpBlockShown
+                local isAnyBlockShown = isKeystoneBlockShown or isRaidBlockShown
                 local isUnitTooltip = Has(state.options, render.Flags.UNIT_TOOLTIP)
                 local hasMod = Has(state.options, render.Flags.MOD)
                 local hasModSticky = Has(state.options, render.Flags.MOD_STICKY)
@@ -4179,24 +4001,6 @@ do
                     else
                         AppendRaidProgressToTooltip(tooltip, raidProfile, state, hasMod or hasModSticky, showLFD)
                     end
-                end
-                if isRecruitmentBlockShown then
-                    if showPadding and (isKeystoneBlockShown or isRaidBlockShown) then
-                        tooltip:AddLine(" ")
-                    end
-                    local titleLocale, titleOptionalArg = recruitmentProfile.title[1], recruitmentProfile.title[2]
-                    local titleText = format(L[titleLocale], titleOptionalArg)
-                    local icons = { recruitmentProfile.tank and ns.RECRUITMENT_ROLE_ICONS.tank or "", recruitmentProfile.healer and ns.RECRUITMENT_ROLE_ICONS.healer or "", recruitmentProfile.dps and ns.RECRUITMENT_ROLE_ICONS.dps or "" }
-                    tooltip:AddDoubleLine(titleText, table.concat(icons, ""), 0.9, 0.8, 0.5, 1, 1, 1)
-                end
-                if isPvpBlockShown then
-                    if showPadding and (isKeystoneBlockShown or isRaidBlockShown or isRecruitmentBlockShown) then
-                        tooltip:AddLine(" ")
-                    end
-                    if showHeader then
-                        tooltip:AddLine(L.PVP_DATA_HEADER, 1, 0.85, 0)
-                    end
-                    -- TODO: NYI
                 end
                 if showFooter then
                     local easterEgg = EASTER_EGG[ns.PLAYER_REGION]
@@ -4490,7 +4294,7 @@ do
 
     ---@class RaiderIOInterface
     ---@field public AddProvider function @For internal RaiderIO use only. Please do not call this function.
-    ---@field public GetProfile function @Returns a table containing the characters profile and data from the different data providers like mythic keystones, raiding and pvp. Usage: `RaiderIO.GetProfile(name, realm, faction[, region])` or `RaiderIO.GetProfile(unit)`
+    ---@field public GetProfile function @Returns a table containing the characters profile and data from the different data providers like mythic keystones and raiding. Usage: `RaiderIO.GetProfile(name, realm, faction[, region])` or `RaiderIO.GetProfile(unit)`
     ---@field public ShowProfile function @Returns true or false depending if the profile could be drawn on the provided tooltip. `RaiderIO.ShowProfile(tooltip, name, realm, faction[, region])` or `RaiderIO.ShowProfile(tooltip, unit, faction[, region])`
     ---@field public GetScoreColor function @Returns the color (r, g, b) for a given score. `RaiderIO.GetScoreColor(score[, isPreviousSeason])`
 
