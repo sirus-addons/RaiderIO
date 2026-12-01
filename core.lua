@@ -841,7 +841,6 @@ do
         enableUnitTooltips = true,
         enableLFGTooltips = true,
         enableFriendsTooltips = true,
-        enableLFGDropdown = true,
         enableWhoTooltips = true,
         enableWhoMessages = true,
         enableGuildTooltips = true,
@@ -850,7 +849,6 @@ do
         useEnglishAbbreviations = false,
         showMainsScore = true,
         showMainBestScore = true,
-        showDropDownCopyURL = true,
         showSimpleScoreColors = false,
         showScoreInCombat = true,
         showScoreModifier = false, -- NEW in 9.0
@@ -1345,60 +1343,6 @@ do
         return name == ns.PLAYER_NAME and realm == ns.PLAYER_REALM and (not region or region == ns.PLAYER_REGION)
     end
 
-    ---@param bnetIDAccount number @BNet Account ID
-    ---@param getAllChars? boolean @true = table, false = character as varargs
-    ---@return table|string|nil, string?, number? @Returns either a table with all characters, or the specific character varargs with name, faction and level.
-    function util:GetNameRealmForBNetFriend(bnetIDAccount, getAllChars)
-        local index = BNGetFriendIndex(bnetIDAccount)
-        if not index then
-            return
-        end
-        local collection = {}
-        local collectionIndex = 0
-        for i = 1, C_BattleNet.GetFriendNumGameAccounts(index), 1 do
-            local accountInfo = C_BattleNet.GetFriendGameAccountInfo(index, i)
-            if accountInfo and accountInfo.clientProgram == BNET_CLIENT_WOW and (not accountInfo.wowProjectID or accountInfo.wowProjectID == WOW_PROJECT_MAINLINE) then
-                if accountInfo.realmName then
-                    accountInfo.characterName = accountInfo.characterName .. "-" .. accountInfo.realmName:gsub("%s+", "")
-                end
-                collectionIndex = collectionIndex + 1
-                collection[collectionIndex] = { accountInfo.characterName, ns.FACTION_TO_ID[accountInfo.factionName], tonumber(accountInfo.characterLevel) }
-            end
-        end
-        if not getAllChars then
-            for i = 1, collectionIndex do
-                local profile = collection[collectionIndex]
-                local name, faction, level = profile[1], profile[2], profile[3]
-                if util:IsMaxLevel(level) then
-                    return name, faction, level
-                end
-            end
-            return
-        end
-        return collection
-    end
-
-    ---@param playerLink string @The player link can be any valid clickable chat link for messaging
-    ---@return string?, string?, number? @Returns the name and realm, or nil for both if invalid
-    function util:GetNameRealmFromPlayerLink(playerLink)
-        local linkString, linkText = LinkUtil.SplitLink(playerLink)
-        local linkType, linkData = ExtractLinkData(linkString)
-        if linkType == "player" then
-            local name, realm, unit = util:GetNameRealm(linkData) ---@diagnostic disable-line: param-type-mismatch
-            return name, realm
-        elseif linkType == "BNplayer" then
-            local _, bnetIDAccount = strsplit(":", linkData) ---@diagnostic disable-line: param-type-mismatch
-            if bnetIDAccount then
-                bnetIDAccount = tonumber(bnetIDAccount)
-            end
-            if bnetIDAccount then
-                local fullName, _, level = util:GetNameRealmForBNetFriend(bnetIDAccount)
-                local name, realm = util:GetNameRealm(fullName) ---@diagnostic disable-line: param-type-mismatch
-                return name, realm, level
-            end
-        end
-    end
-
     ---@param factionId number @The wow factiongroup id
     ---@return number @The RaiderIO Faction Id
     function util:FactionGroupToFactionId(factionId)
@@ -1702,12 +1646,6 @@ do
         return format("https://raider.io/characters/%s/%s/%s?utm_source=addon", region, realmSlug, name), name, realm, realmSlug
     end
 
-    function util:GetRaiderIORecruitmentProfileUrl(urlSuffix, ...)
-        local name, realm = util:GetNameRealm(...)
-        local realmSlug = util:GetRealmSlug(realm, true)
-        return format("https://raider.io/characters/%s/%s/%s/%s?utm_source=addon", ns.PLAYER_REGION, realmSlug, name, urlSuffix), name, realm, realmSlug
-    end
-
     local COPY_PROFILE_URL_POPUP = {
         id = "RAIDERIO_COPY_URL",
         text = "%s",
@@ -1750,17 +1688,6 @@ do
         end
     end
 
-    function util:ShowCopyRaiderIORecruitmentProfilePopup(recruitmentEntityType, ...)
-        local recruitmentSuffix = ns.RECRUITMENT_ENTITY_TYPE_URL_SUFFIX[recruitmentEntityType]
-        local url, name, realm = util:GetRaiderIORecruitmentProfileUrl(recruitmentSuffix, ...)
-        if IsModifiedClick("CHATLINK") then
-            local editBox = ChatFrame_OpenChat(url, DEFAULT_CHAT_FRAME)
-            editBox:HighlightText()
-        else
-            StaticPopup_Show(COPY_PROFILE_URL_POPUP.id, format("%s (%s)", name, realm), url)
-        end
-    end
-
     ---@param frame Frame
     ---@param icon CustomIcon
     function util:CreateTextureFromIcon(frame, icon)
@@ -1789,331 +1716,6 @@ do
         button:SetPushedTexture(button.pushedTexture)
         button:SetDisabledTexture(button.disabledTexture)
         return info
-    end
-
-end
-
--- json.lua
--- dependencies: module, callback, util
-do
-
-    ---@class JSONModule : Module
-    local json = ns:NewModule("JSON") ---@type JSONModule
-    local callback = ns:GetModule("Callback") ---@type CallbackModule
-    local util = ns:GetModule("Util") ---@type UtilModule
-
-    local function IsArray(o)
-        if not o[1] then
-            return false
-        end
-        local i
-        for k = 1, #o do
-            local v = o[k]
-            if type(k) ~= "number" then
-                return false
-            end
-            if i and i ~= k - 1 then
-                return false
-            end
-            i = k
-        end
-        return true
-    end
-
-    local function IsMap(o)
-        return not not (not IsArray(o) and next(o))
-    end
-
-    local TableToJSON
-
-    local function WrapValue(o)
-        local t = type(o)
-        local s = ""
-        if t == "nil" then
-            s = "null"
-        elseif t == "number" then
-            s = tostring(o)
-        elseif t == "boolean" then
-            s = o and "true" or "false"
-        elseif t == "table" then
-            s = TableToJSON(o)
-        else
-            s = "\"" .. tostring(o) .. "\""
-        end
-        return s
-    end
-
-    function TableToJSON(o)
-        if type(o) == "table" then
-            local s = ""
-            if IsMap(o) then
-                s = s .. "{"
-                for k, v in pairs(o) do
-                    s = s .. "\"" .. tostring(k) .. "\":" .. WrapValue(v) .. ","
-                end
-                if s:sub(-1) == "," then
-                    s = s:sub(1, -2)
-                end
-                s = s .. "}"
-            else
-                s = s .. "["
-                for i = 1, #o do
-                    local v = o[i]
-                    s = s .. WrapValue(v) .. ","
-                end
-                if s:sub(-1) == "," then
-                    s = s:sub(1, -2)
-                end
-                s = s .. "]"
-            end
-            return s
-        end
-        return o
-    end
-
-    local exportButton
-    local exportPopup = {
-        id = "RAIDERIO_EXPORTJSON_DIALOG",
-        text = L.EXPORTJSON_COPY_TEXT,
-        button2 = CLOSE,
-        hasEditBox = true,
-        hasWideEditBox = true,
-        editBoxWidth = 350,
-        preferredIndex = 3,
-        timeout = 0,
-        whileDead = true,
-        hideOnEscape = true,
-        OnShow = function() json:OpenCopyDialog() end,
-        OnHide = function() json:CloseCopyDialog() end,
-        OnAccept = nil,
-        OnCancel = nil,
-        EditBoxOnEscapePressed = function(self) self:GetParent():Hide() end
-    }
-
-    local RoleNameToBit = {
-        TANK = 4,
-        HEALER = 2,
-        DAMAGER = 1,
-        NONE = 0
-    }
-
-    local function GetUnitRole(unit)
-        local role = UnitGroupRolesAssigned(unit)
-        return role and RoleNameToBit[role] or RoleNameToBit.NONE
-    end
-
-    local function GetQueuedRole(tank, heal, dps)
-        local role1 = tank and "TANK" or (heal and "HEALER" or (dps and "DAMAGER"))
-        local role2 = (tank and heal and "HEALER") or ((tank or heal) and dps and "DAMAGER")
-        local role3 = tank and heal and dps and "DAMAGER"
-        local role = RoleNameToBit.NONE
-        if role1 == "TANK" or role2 == "TANK" or role3 == "TANK" then
-            if band(role, RoleNameToBit.TANK) ~= RoleNameToBit.TANK then
-                role = bor(role, RoleNameToBit.TANK)
-            end
-        end
-        if role1 == "HEALER" or role2 == "HEALER" or role3 == "HEALER" then
-            if band(role, RoleNameToBit.HEALER) ~= RoleNameToBit.HEALER then
-                role = bor(role, RoleNameToBit.HEALER)
-            end
-        end
-        if role1 == "DAMAGER" or role2 == "DAMAGER" or role3 == "DAMAGER" then
-            if band(role, RoleNameToBit.DAMAGER) ~= RoleNameToBit.DAMAGER then
-                role = bor(role, RoleNameToBit.DAMAGER)
-            end
-        end
-        return role
-    end
-
-    local function GetGroupData(unitPrefix, startIndex, endIndex)
-        local group = {}
-        local index = 0
-        for i = startIndex, endIndex do
-            local unit = i == 0 and "player" or unitPrefix .. i
-            if util:IsUnitMaxLevel(unit) then
-                local name, realm = util:GetNameRealm(unit)
-                if name then
-                    index = index + 1
-                    group[index] = format("%d-%s-%s", GetUnitRole(unit), name, util:GetRealmSlug(realm, true))
-                end
-            end
-        end
-        if index > 0 then
-            return group
-        end
-    end
-
-    local function GetApplicantsData()
-        local group = {}
-        local index = 0
-        local applicants = C_LFGList.GetApplicants()
-        for i = 1, #applicants do
-            local applicantInfo = C_LFGList.GetApplicantInfo(applicants[i])
-            local applicantGroup
-            for j = 1, applicantInfo.numMembers do
-                local fullName, class, localizedClass, level, itemLevel, honorLevel, tank, healer, damage, assignedRole, relationship = C_LFGList.GetApplicantMemberInfo(applicantInfo.applicantID, j)
-                local name, realm = util:GetNameRealm(fullName)
-                if name then
-                    local role = GetQueuedRole(tank, healer, damage)
-                    if not applicantGroup then
-                        applicantGroup = {}
-                    end
-                    applicantGroup[#applicantGroup + 1] = format("%d-%s-%s", role, name, util:GetRealmSlug(realm, true))
-                end
-            end
-            if applicantGroup then
-                index = index + 1
-                if applicantGroup[2] then
-                    group[index] = applicantGroup
-                else
-                    group[index] = applicantGroup[1]
-                end
-            end
-        end
-        if index > 0 then
-            return group
-        end
-    end
-
-    local function GetJSON()
-        local data = {
-            activity = 0,
-            region = ns.PLAYER_REGION
-        }
-        local unitPrefix
-        local startIndex = 1
-        local endIndex = GetNumGroupMembers() ---@type number
-        if IsInRaid() then
-            unitPrefix = "raid"
-        elseif IsInGroup() then
-            unitPrefix = "party"
-            startIndex = 0
-            endIndex = endIndex - 1
-        end
-        if unitPrefix then
-            data.group = GetGroupData(unitPrefix, startIndex, endIndex)
-        end
-        local entry = C_LFGList.GetActiveEntryInfo()
-        if entry and entry.activityID then
-            data.activity = entry.activityID
-            data.queue = GetApplicantsData()
-        end
-        return TableToJSON(data)
-    end
-
-    local function CanShowCopyDialog()
-        local hasGroupMembers = (IsInRaid() or IsInGroup()) and GetNumGroupMembers() > 1
-        local entry = C_LFGList.GetActiveEntryInfo()
-        local _, numApplicants = C_LFGList.GetNumApplications()
-        return not not (hasGroupMembers or entry or numApplicants > 0)
-    end
-
-    local function UpdateCopyDialog()
-        local canShow = CanShowCopyDialog()
-        exportButton:SetShown(canShow)
-        if not canShow then
-            json:CloseCopyDialog()
-            return false
-        end
-        local frameName, frame = StaticPopup_Visible(exportPopup.id)
-        if not frame then
-            return false
-        end
-        local editBox = _G[frameName .. "WideEditBox"] or _G[frameName .. "EditBox"]
-        frame:SetWidth(420)
-        editBox:SetText(canShow and GetJSON() or "")
-        editBox:SetFocus()
-        editBox:HighlightText(false)
-        local button = _G[frameName .. "Button2"]
-        button:ClearAllPoints()
-        button:SetWidth(200)
-        button:SetPoint("CENTER", editBox, "CENTER", 0, -30)
-        return true
-    end
-
-    local function CreateExportButton()
-        local button = CreateFrame("Button", addonName .. "_ExportButton", _G.LFGListFrame)
-        button:SetPoint("BOTTOMRIGHT", button:GetParent(), "BOTTOM", -12, 7) ---@diagnostic disable-line: param-type-mismatch
-        button:SetSize(16, 16)
-        -- script handlers
-        button:SetScript("OnEnter", function() button.Border:SetVertexColor(1, 1, 1) end)
-        button:SetScript("OnLeave", function() button.Border:SetVertexColor(.8, .8, .8) end)
-        button:SetScript("OnClick", function() json:ToggleCopyDialog() end)
-        -- icon
-        do
-            button.Icon = button:CreateTexture(nil, "ARTWORK")
-            button.Icon:SetAllPoints()
-            if button.Icon.SetMask then
-                button.Icon:SetMask("Interface\\Minimap\\UI-Minimap-Background")
-            end
-            button.Icon:SetTexture("Interface\\Minimap\\Tracking\\None")
-        end
-        -- border
-        do
-            button.Border = button:CreateTexture(nil, "BACKGROUND")
-            button.Border:SetPoint("TOPLEFT", -2, 2)
-            button.Border:SetSize(36, 36)
-            button.Border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
-            button.Border:SetVertexColor(.8, .8, .8)
-        end
-        -- return button widget
-        return button
-    end
-
-    local function PreparePopup(popup)
-        if type(popup.text) == "function" then
-            popup.text = popup.text()
-        end
-        return popup
-    end
-
-    function json:CanLoad()
-        return not exportButton and _G.LFGListFrame
-    end
-
-    function json:OnLoad()
-        self:Enable()
-        exportButton = CreateExportButton()
-        StaticPopupDialogs[exportPopup.id] = PreparePopup(exportPopup)
-        callback:RegisterEvent(UpdateCopyDialog, "GROUP_ROSTER_UPDATE", "LFG_LIST_ACTIVE_ENTRY_UPDATE", "LFG_LIST_APPLICANT_LIST_UPDATED", "LFG_LIST_APPLICANT_UPDATED", "PLAYER_ENTERING_WORLD", "PLAYER_ROLES_ASSIGNED", "PLAYER_SPECIALIZATION_CHANGED")
-    end
-
-    function json:TableToJSON(data)
-        return TableToJSON(data)
-    end
-
-    function json:ToggleCopyDialog()
-        if not self:IsEnabled() then
-            return
-        end
-        if not StaticPopup_Visible(exportPopup.id) then
-            json:OpenCopyDialog()
-        else
-            json:CloseCopyDialog()
-        end
-    end
-
-    function json:OpenCopyDialog()
-        if not self:IsEnabled() then
-            return
-        end
-        local _, frame = StaticPopup_Visible(exportPopup.id)
-        if frame then
-            UpdateCopyDialog()
-            return
-        end
-        frame = StaticPopup_Show(exportPopup.id)
-    end
-
-    function json:CloseCopyDialog()
-        if not self:IsEnabled() then
-            return
-        end
-        local _, frame = StaticPopup_Visible(exportPopup.id)
-        if not frame then
-            return
-        end
-        StaticPopup_Hide(exportPopup.id)
     end
 
 end
@@ -5001,12 +4603,7 @@ do
         end
         local button = self.button
         local fullName, faction, level
-        if button.buttonType == FRIENDS_BUTTON_TYPE_BNET then
-            local bnetIDAccountInfo = C_BattleNet.GetFriendAccountInfo(button.id)
-            if bnetIDAccountInfo then
-                fullName, faction, level = util:GetNameRealmForBNetFriend(bnetIDAccountInfo.bnetAccountID)
-            end
-        elseif button.buttonType == FRIENDS_BUTTON_TYPE_WOW then
+        if button.buttonType == FRIENDS_BUTTON_TYPE_WOW then
             local friendInfo = C_FriendList.GetFriendInfoByIndex(button.id)
             if friendInfo then
                 fullName, level = friendInfo.name, friendInfo.level
@@ -6833,222 +6430,13 @@ do
 
 end
 
--- dropdown.lua
--- dependencies: module, config, util + LibDropDownExtension, provider, search
-do
-
-    ---@class DropDownModule : Module
-    local dropdown = ns:NewModule("DropDown") ---@type DropDownModule
-    local config = ns:GetModule("Config") ---@type ConfigModule
-    local util = ns:GetModule("Util") ---@type UtilModule
-    local provider = ns:GetModule("Provider") ---@type ProviderModule
-    local search = ns:GetModule("Search") ---@type SearchModule
-
-    local validTypes = {
-        ARENAENEMY = true,
-        BN_FRIEND = true,
-        CHAT_ROSTER = true,
-        COMMUNITIES_GUILD_MEMBER = true,
-        COMMUNITIES_WOW_MEMBER = true,
-        FOCUS = true,
-        FRIEND = true,
-        GUILD = true,
-        GUILD_OFFLINE = true,
-        PARTY = true,
-        PLAYER = true,
-        RAID = true,
-        RAID_PLAYER = true,
-        SELF = true,
-        TARGET = true,
-        WORLD_STATE_SCORE = true
-    }
-
-    -- if the dropdown is a valid type of dropdown then we mark it as acceptable to check for a unit on it
-    local function IsValidDropDown(bdropdown)
-        return (bdropdown == LFGListFrameDropDown and config:Get("enableLFGDropdown")) or (type(bdropdown.which) == "string" and validTypes[bdropdown.which])
-    end
-
-    -- get name and realm from dropdown or nil if it's not applicable
-    local function GetNameRealmForDropDown(bdropdown)
-        local unit = bdropdown.unit
-        local bnetIDAccount = bdropdown.bnetIDAccount
-        local menuList = bdropdown.menuList
-        local quickJoinMember = bdropdown.quickJoinMember
-        local quickJoinButton = bdropdown.quickJoinButton
-        local clubMemberInfo = bdropdown.clubMemberInfo
-        local tempName, tempRealm = bdropdown.name, bdropdown.server
-        local name, realm, level, faction
-        -- unit
-        if not name and UnitExists(unit) then
-            if UnitIsPlayer(unit) then
-                name, realm = util:GetNameRealm(unit)
-                level = UnitLevel(unit)
-                faction = util:GetFaction(unit)
-            end
-            -- if it's not a player it's pointless to check further
-            return name, realm, level, unit, faction
-        end
-        -- bnet friend
-        if not name and bnetIDAccount then
-            local fullName, charFaction, charLevel = util:GetNameRealmForBNetFriend(bnetIDAccount)
-            if fullName then
-                name, realm = util:GetNameRealm(fullName) ---@diagnostic disable-line: param-type-mismatch
-                level = charLevel
-                faction = charFaction
-            end
-            -- if it's a bnet friend we assume if eligible the name and realm is set, otherwise we assume it's not eligible for a url
-            return name, realm, level, nil, faction
-        end
-        -- lfd
-        if not name and menuList then
-            for i = 1, #menuList do
-                local whisperButton = menuList[i]
-                if whisperButton and (whisperButton.text == _G.WHISPER_LEADER or whisperButton.text == _G.WHISPER) then
-                    name, realm = util:GetNameRealm(whisperButton.arg1)
-                    faction = ns.PLAYER_FACTION
-                    break
-                end
-            end
-        end
-        -- quick join
-        if not name and (quickJoinMember or quickJoinButton) then
-            local memberInfo = quickJoinMember or quickJoinButton.Members[1]
-            if memberInfo.playerLink then
-                name, realm, level = util:GetNameRealmFromPlayerLink(memberInfo.playerLink)
-                faction = ns.PLAYER_FACTION
-            end
-        end
-        -- dropdown by name and realm
-        if not name and tempName then
-            name, realm = util:GetNameRealm(tempName, tempRealm)
-            if clubMemberInfo and clubMemberInfo.level and (clubMemberInfo.clubType == Enum.ClubType.Guild or clubMemberInfo.clubType == Enum.ClubType.Character) then
-                level = clubMemberInfo.level
-                faction = ns.PLAYER_FACTION
-            end
-        end
-        -- if we don't got both we return nothing
-        if not name or not realm then
-            return
-        end
-        -- fallback to our own faction if we're unsure at this point
-        if not faction then
-            faction = ns.PLAYER_FACTION
-        end
-        -- return whatever information we have available
-        return name, realm, level, nil, faction
-    end
-
-    -- tracks the currently active dropdown name and realm for lookup
-    local selectedName, selectedRealm, selectedLevel, selectedUnit, selectedFaction
-
-    ---@type CustomDropDownOption[]
-    local unitOptions
-
-    ---@param options CustomDropDownOption[]
-    local function OnToggle(bdropdown, event, options, level, data)
-        if event == "OnShow" then
-            if not config:Get("showDropDownCopyURL") then
-                return
-            end
-            if not IsValidDropDown(bdropdown) then
-                return
-            end
-            selectedName, selectedRealm, selectedLevel, selectedUnit, selectedFaction = GetNameRealmForDropDown(bdropdown)
-            if not selectedName or not util:IsMaxLevel(selectedLevel, true) then ---@diagnostic disable-line: param-type-mismatch
-                return
-            end
-            if not options[1] then
-                local index = 0
-                for i = 1, #unitOptions do
-                    local option = unitOptions[i]
-                    if not option.show or option.show() then
-                        index = index + 1
-                        options[index] = option
-                    end
-                end
-                return true
-            end
-        elseif event == "OnHide" then
-            if options[1] then
-                for i = #options, 1, -1 do
-                    options[i] = nil
-                end
-                return true
-            end
-        end
-    end
-
-    local function DropDownOptionModifiedClickHandler()
-        if not IsControlKeyDown() and not IsAltKeyDown() then
-            return
-        end
-        local shown = search:IsShown()
-        if not shown then
-            search:Show()
-        end
-        if search:SearchAndShowProfile(ns.PLAYER_REGION, selectedRealm, selectedName) then
-            return true -- indicates we are showing the search dialog and we don't want to show the static popup
-        elseif not shown then
-            search:Hide()
-        end
-    end
-
-    local function GetRecruitmentProfileForDropDown()
-        local profile = provider:GetProfile(selectedName, selectedRealm)
-        if not profile or not profile.recruitmentProfile or not profile.recruitmentProfile.hasRenderableData then
-            return
-        end
-        return profile
-    end
-
-    ---@type LibDropDownExtension
-    local LibDropDownExtension = LibStub and LibStub:GetLibrary("LibDropDownExtension-1.0", true)
-
-    function dropdown:CanLoad()
-        return LibDropDownExtension
-    end
-
-    function dropdown:OnLoad()
-        self:Enable()
-        unitOptions = {
-            {
-                text = L.COPY_RAIDERIO_PROFILE_URL,
-                func = function()
-                    if DropDownOptionModifiedClickHandler() then
-                        return
-                    end
-                    util:ShowCopyRaiderIOProfilePopup(selectedName, selectedRealm)
-                end
-            },
-            {
-                text = L.COPY_RAIDERIO_RECRUITMENT_URL,
-                func = function()
-                    if DropDownOptionModifiedClickHandler() then
-                        return
-                    end
-                    local profile = GetRecruitmentProfileForDropDown()
-                    if profile then
-                        util:ShowCopyRaiderIORecruitmentProfilePopup(profile.recruitmentProfile.entityType, selectedName, selectedRealm)
-                    end
-                end,
-                show = function()
-                    return GetRecruitmentProfileForDropDown()
-                end
-            }
-        }
-        LibDropDownExtension:RegisterEvent("OnShow OnHide", OnToggle, 1, dropdown)
-    end
-
-end
-
 -- settings.lua
--- dependencies: module, callback, json, config, profile, search
+-- dependencies: module, callback, config, profile, search
 do
 
     ---@class SettingsModule : Module
     local settings = ns:NewModule("Settings") ---@type SettingsModule
     local callback = ns:GetModule("Callback") ---@type CallbackModule
-    local json = ns:GetModule("JSON") ---@type JSONModule
     local config = ns:GetModule("Config") ---@type ConfigModule
     local profile = ns:GetModule("Profile") ---@type ProfileModule
     local search = ns:GetModule("Search") ---@type SearchModule
@@ -7592,11 +6980,6 @@ do
             configOptions:CreateOptionToggle(L.SHOW_CLIENT_GUILD_BEST, L.SHOW_CLIENT_GUILD_BEST_DESC, "showClientGuildBest")
 
             configOptions:CreatePadding()
-            configOptions:CreateHeadline(L.COPY_RAIDERIO_PROFILE_URL)
-            configOptions:CreateOptionToggle(L.ALLOW_ON_PLAYER_UNITS, L.ALLOW_ON_PLAYER_UNITS_DESC, "showDropDownCopyURL")
-            configOptions:CreateOptionToggle(L.ALLOW_IN_LFD, L.ALLOW_IN_LFD_DESC, "enableLFGDropdown")
-
-            configOptions:CreatePadding()
             configOptions:CreateHeadline(L.DB_MODULES)
             local modulesHeader = configOptions:CreateModuleToggle(L.MODULE_AMERICAS, "RaiderIO_DB_US_M", "RaiderIO_DB_US_R", "RaiderIO_DB_US_F")
             configOptions:CreateModuleToggle(L.MODULE_EUROPE, "RaiderIO_DB_EU_M", "RaiderIO_DB_EU_R", "RaiderIO_DB_EU_F")
@@ -7715,11 +7098,6 @@ do
 
                 if text:find("^%s*[Ll][Oo][Cc][Kk]") then
                     profile:ToggleDrag()
-                    return
-                end
-
-                if text:find("^%s*[Gg][Rr][Oo][Uu][Pp]") then
-                    json:OpenCopyDialog()
                     return
                 end
 
