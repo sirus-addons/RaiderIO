@@ -1,10 +1,7 @@
 ## Interface: 30300
-## Title: Raider.IO Mythic Plus, Raiding, and Recruitment
-## Notes: Shows Raider.IO Mythic+ Score, Raid Progress, and Recruitment status in-game. Make sure to load one or more region DB.
+## Title: Raider.IO Mythic Plus
+## Notes: Shows Mythic+ score and best runs in tooltips.
 ## Author: Vladinator (Vladinator-TarrenMill), Aspyr (Aspyrox-Skullcrusher) and Isak (Isak-Sargeras)
 ## Version: 9.2.5 (@project-version@)
 ## SavedVariables: RaiderIO_Config
-## X-Website: https://raider.io
-## X-AddonProvider: github
-## X-Curse-Project-ID: 279257
 core.xml
