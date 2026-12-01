@@ -32,7 +32,6 @@ do
     ---@field public KEYSTONE_LEVEL_PATTERN table<number, string> @Table over patterns matching keystone levels in strings
     ---@field public KEYSTONE_LEVEL_TO_SCORE table<number, number> @Table over keystone levels and the base score for that level
     ---@field public PREVIOUS_SEASON_SCORE_RELEVANCE_THRESHOLD number @Threshold that current season must surpass from previous season to be considered better and shown as primary in addon
-    ---@field public PREVIOUS_SEASON_MAIN_SCORE_RELEVANCE_THRESHOLD number @Threshold that current season current character must surpass from previous season main to be considered better and shown as primary in addon
     ---@field public CUSTOM_ICONS table<string, table<string, CustomIcon>> @Map over custom icons separated by file. Each icon supports a custom metatable for request handling
     ---@field public WEEKLY_RESET_TIME number @Weekly reset timer
     ---@field public KEYSTONE_AFFIX_SCHEDULE number[] @Maps each weekly rotation, primarily for Tyrannical (`9`) and Fortified (`10`) tracking
@@ -62,7 +61,6 @@ do
     -- meaning: once current score exceeds this fraction of previous season, then show current season
     local PREVIOUS_SEASON_NUM_DUNGEONS = 10
     ns.PREVIOUS_SEASON_SCORE_RELEVANCE_THRESHOLD = min((#(ns.DUNGEONS or ns.dungeons) / PREVIOUS_SEASON_NUM_DUNGEONS) * 0.9, 0.9)
-    ns.PREVIOUS_SEASON_MAIN_SCORE_RELEVANCE_THRESHOLD = min((#(ns.DUNGEONS or ns.dungeons) / PREVIOUS_SEASON_NUM_DUNGEONS) * 0.9, 0.9)
 
     ---Use `ns.CUSTOM_ICONS.FILENAME.KEY` to get the raw icon table.
     ---
@@ -618,8 +616,6 @@ do
         enableKeystoneTooltips = true,
         mplusHeadlineMode = 1,
         useEnglishAbbreviations = false,
-        showMainsScore = true,
-        showMainBestScore = true,
         showSimpleScoreColors = false,
         showScoreInCombat = true,
         showScoreModifier = false, -- NEW in 9.0
@@ -1335,11 +1331,6 @@ do
     ---@field public previousScore number
     ---@field public previousScoreSeason number
     ---@field public previousRoleOrdinalIndex number
-    ---@field public mainCurrentScore number
-    ---@field public mainCurrentRoleOrdinalIndex number
-    ---@field public mainPreviousScore number
-    ---@field public mainPreviousScoreSeason number
-    ---@field public mainPreviousRoleOrdinalIndex number
     ---@field public keystoneFivePlus number
     ---@field public keystoneTenPlus number
     ---@field public keystoneFifteenPlus number
@@ -1367,8 +1358,6 @@ do
     ---@field public sortedMilestones SortedMilestone[]
     ---@field public mplusCurrent DataProviderMythicKeystoneScore
     ---@field public mplusPrevious DataProviderMythicKeystoneScore
-    ---@field public mplusMainCurrent DataProviderMythicKeystoneScore
-    ---@field public mplusMainPrevious DataProviderMythicKeystoneScore
 
     ---@class SortedDungeon
     ---@field public dungeon Dungeon
@@ -1561,15 +1550,6 @@ do
             score = results.previousScore,
             roles = ORDERED_ROLES[results.previousRoleOrdinalIndex] or ORDERED_ROLES[1]
         }
-        results.mplusMainCurrent = {
-            score = results.mainCurrentScore,
-            roles = ORDERED_ROLES[results.mainCurrentRoleOrdinalIndex] or ORDERED_ROLES[1]
-        }
-        results.mplusMainPrevious = {
-            season = results.mainPreviousScoreSeason,
-            score = results.mainPreviousScore,
-            roles = ORDERED_ROLES[results.mainPreviousRoleOrdinalIndex] or ORDERED_ROLES[1]
-        }
     end
 
     ---@class DataProviderCharacterProfile
@@ -1594,14 +1574,6 @@ do
                 roles = {}
             },
             mplusPrevious = {
-                score = 0,
-                roles = {}
-            },
-            mplusMainCurrent = {
-                score = 0,
-                roles = {}
-            },
-            mplusMainPrevious = {
                 score = 0,
                 roles = {}
             },
@@ -2354,19 +2326,6 @@ do
                             end
                         end
                     end
-                    if config:Get("showMainsScore") then
-                        if not config:Get("showMainBestScore") then
-                            if keystoneProfile.mplusMainCurrent.score > keystoneProfile.mplusCurrent.score then
-                                tooltip:AddDoubleLine(L.MAINS_SCORE, GetScoreText(keystoneProfile.mplusMainCurrent), 1, 1, 1, util:GetScoreColor(keystoneProfile.mplusMainCurrent.score))
-                            end
-                        elseif keystoneProfile.mplusMainCurrent.score > keystoneProfile.mplusCurrent.score or (ns.PREVIOUS_SEASON_MAIN_SCORE_RELEVANCE_THRESHOLD * keystoneProfile.mplusMainPrevious.score) > keystoneProfile.mplusCurrent.score then
-                            if keystoneProfile.mplusMainCurrent.score < (ns.PREVIOUS_SEASON_MAIN_SCORE_RELEVANCE_THRESHOLD * keystoneProfile.mplusMainPrevious.score) then
-                                tooltip:AddDoubleLine(GetSeasonLabel(L.MAINS_BEST_SCORE_BEST_SEASON, keystoneProfile.mplusMainPrevious.season), GetScoreText(keystoneProfile.mplusMainPrevious, true), 1, 1, 1, util:GetScoreColor(keystoneProfile.mplusMainPrevious.score, true))
-                            elseif keystoneProfile.mplusMainCurrent.score > 0 or hasMod or hasModSticky then
-                                tooltip:AddDoubleLine(L.CURRENT_MAINS_SCORE, GetScoreText(keystoneProfile.mplusMainCurrent), 1, 1, 1, util:GetScoreColor(keystoneProfile.mplusMainCurrent.score))
-                            end
-                        end
-                    end
                     do
                         AppendBestRunToTooltip(tooltip, keystoneProfile, state)
                     end
@@ -2870,15 +2829,9 @@ do
             return
         end
         local currentScore = keystoneProfile.mplusCurrent.score
-        local mainCurrentScore = keystoneProfile.mplusMainCurrent.score
-        local text
         if currentScore > 0 then
-            text = RAIDERIO_MP_SCORE .. ": " .. currentScore .. ". "
+            return RAIDERIO_MP_SCORE .. ": " .. currentScore .. ". "
         end
-        if mainCurrentScore > currentScore and config:Get("showMainsScore") then
-            text = (text or "") .. "(" .. L.MAINS_SCORE .. ": " .. mainCurrentScore .. "). "
-        end
-        return text
     end
 
     local function EventFilter(self, event, text, ...)
@@ -3975,8 +3928,6 @@ do
 
             configOptions:CreatePadding()
             configOptions:CreateHeadline(L.GENERAL_TOOLTIP_OPTIONS)
-            configOptions:CreateOptionToggle(L.SHOW_MAINS_SCORE, L.SHOW_MAINS_SCORE_DESC, "showMainsScore")
-            configOptions:CreateOptionToggle(L.SHOW_BEST_MAINS_SCORE, L.SHOW_BEST_MAINS_SCORE_DESC, "showMainBestScore")
             configOptions:CreateOptionToggle(L.SHOW_ROLE_ICONS, L.SHOW_ROLE_ICONS_DESC, "showRoleIcons")
             configOptions:CreateOptionToggle(L.ENABLE_SIMPLE_SCORE_COLORS, L.ENABLE_SIMPLE_SCORE_COLORS_DESC, "showSimpleScoreColors")
             configOptions:CreateOptionToggle(L.ENABLE_NO_SCORE_COLORS, L.ENABLE_NO_SCORE_COLORS_DESC, "disableScoreColors")
