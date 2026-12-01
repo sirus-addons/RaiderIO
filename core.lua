@@ -20,15 +20,12 @@ do
     ---@field public Print function @Prints yellow text to the default chat frame. Behaves otherwise same way as AddMessage does
     ---@field public EXPANSION number @The currently accessible expansion to the playerbase
     ---@field public MAX_LEVEL number @The currently accessible expansion max level to the playerbase
-    ---@field public REGION_TO_LTD string[] @Region ID to LTD conversion table
     ---@field public FACTION_TO_ID number[] @Faction group string to ID conversion table
-    ---@field public PLAYER_REGION string @`us`, `kr`, `eu`, `tw`, `cn`
-    ---@field public PLAYER_REGION_ID number @`1` (us), `2` (kr), `3` (eu), `4` (tw), `5` (cn)
+    ---@field public PLAYER_REGION string @`eu`
     ---@field public PLAYER_FACTION number @`1` (alliance), `2` (horde), `3` (neutral)
     ---@field public PLAYER_FACTION_TEXT string @`Alliance`, `Horde`, `Neutral`
     ---@field public PLAYER_NAME string @The name of the player character
     ---@field public PLAYER_REALM string @The realm of the player character
-    ---@field public PLAYER_REALM_SLUG string @The realm slug of the player character
     ---@field public CURRENT_SEASON number @The current mythic keystone season
     ---@field public HEADLINE_MODE table<string, number> @Enum over headline modes
     ---@field public ROLE_ICONS RoleIcons @Collection of roles and their icons
@@ -38,7 +35,7 @@ do
     ---@field public PREVIOUS_SEASON_SCORE_RELEVANCE_THRESHOLD number @Threshold that current season must surpass from previous season to be considered better and shown as primary in addon
     ---@field public PREVIOUS_SEASON_MAIN_SCORE_RELEVANCE_THRESHOLD number @Threshold that current season current character must surpass from previous season main to be considered better and shown as primary in addon
     ---@field public CUSTOM_ICONS table<string, table<string, CustomIcon>> @Map over custom icons separated by file. Each icon supports a custom metatable for request handling
-    ---@field public REGIONS_RESET_TIME table<string, number> @Maps each region string to their weekly reset timer
+    ---@field public WEEKLY_RESET_TIME number @Weekly reset timer
     ---@field public KEYSTONE_AFFIX_SCHEDULE number[] @Maps each weekly rotation, primarily for Tyrannical (`9`) and Fortified (`10`) tracking
     ---@field public KEYSTONE_AFFIX_INTERNAL table<number, string> @Maps each affix ID to a internal string version like `tyrannical` (`9`) and `fortified` (`10`)
     ---@field public KEYSTONE_AFFIX_TEXTURE table<number, string> @Maps each affix to a texture string Tyrannical (`9`/`-9`) and Fortified (`10`/`-10`)
@@ -50,10 +47,8 @@ do
 
     ns.EXPANSION = GetExpansionLevel()
     ns.MAX_LEVEL = MAX_PLAYER_LEVEL_TABLE[ns.EXPANSION]
-    ns.REGION_TO_LTD = {"us", "kr", "eu", "tw", "cn"}
     ns.FACTION_TO_ID = {Alliance = 1, Horde = 2, Neutral = 3}
-    ns.PLAYER_REGION = nil
-    ns.PLAYER_REGION_ID = nil
+    ns.PLAYER_REGION = "eu"
     ns.PLAYER_FACTION = nil
     ns.PLAYER_FACTION_TEXT = nil
     ns.CURRENT_SEASON = 1
@@ -186,13 +181,7 @@ do
 
     end
 
-    ns.REGIONS_RESET_TIME = {
-        us = 1135695600,
-        eu = 1135753200,
-        tw = 1135810800,
-        kr = 1135810800,
-        cn = 1135810800,
-    }
+    ns.WEEKLY_RESET_TIME = 1135753200
 
     ns.KEYSTONE_AFFIX_SCHEDULE = {
         9,  -- Tyrannical
@@ -377,20 +366,6 @@ do
     ---@return DungeonRaid[]
     function ns:GetDungeonRaidData()
         return RAIDS
-    end
-
-    ---@class RealmCollection
-
-    ---@return RealmCollection<string, string>
-    function ns:GetRealmData()
-        return ns.REALMS or ns.realmSlugs -- DEPRECATED: ns.realmSlugs
-    end
-
-    ---@class RegionCollection
-
-    ---@return RegionCollection<number, number>
-    function ns:GetRegionData()
-        return ns.REGIONS or ns.regionIDs -- DEPRECATED: ns.regionIDs
     end
 
     ---@class ScoreStatsCollection
@@ -1057,35 +1032,6 @@ do
         return difftime(time(loc), time(utc)) ---@diagnostic disable-line: param-type-mismatch
     end
 
-    local REGION = ns:GetRegionData()
-
-    ---@return boolean|string|nil, number|nil @arg1 can be nil (no data), false (server is unknown), string (the ltd). arg2 can be nil (no data), or region ID.
-    function util:GetRegion()
-        local guid = UnitGUID("player")
-        if not guid then
-            return
-        end
-        local serverId = tonumber(strmatch(guid, "^Player%-(%d+)") or 0) or 0
-        local regionId = REGION[serverId]
-        if not regionId then
-            if not GetCurrentRegion then
-                return "eu", 3
-            end
-            regionId = GetCurrentRegion()
-            if not IsOnTournamentRealm() then
-                ns.Print(format(L.UNKNOWN_SERVER_FOUND, addonName, guid or "N/A", GetNormalizedRealmName() or "N/A"))
-            end
-        end
-        if not regionId then
-            return false
-        end
-        local ltd = ns.REGION_TO_LTD[regionId]
-        if not ltd then
-            return false, regionId
-        end
-        return ltd, regionId
-    end
-
     ---@return number|nil, string|nil @arg1 is the faction ID or nil if no faction is appropriate. arg2 is the faction localized text for display purposes.
     function util:GetFaction(unit)
         if not unit or not UnitExists(unit) or not UnitIsPlayer(unit) then
@@ -1096,18 +1042,6 @@ do
             return
         end
         return ns.FACTION_TO_ID[faction], localizedFaction
-    end
-
-    local REALMS = ns:GetRealmData()
-
-    function util:GetRealmSlug(realm, fallback)
-        local realmSlug = REALMS[realm]
-        if fallback == true then
-            return realmSlug or realm
-        elseif fallback then
-            return realmSlug or fallback
-        end
-        return realmSlug
     end
 
     local UNIT_TOKENS = {
@@ -1475,8 +1409,7 @@ do
     ---@return number, string @`affixID`, `affixInternal`
     function util:GetWeeklyAffix(weekOffset)
         local timestamp = (time() - util:GetTimeZoneOffset()) + 604800 * (weekOffset or 0)
-        local timestampWeeklyReset = ns.REGIONS_RESET_TIME[ns.PLAYER_REGION]
-        local diff = difftime(timestamp, timestampWeeklyReset)
+        local diff = difftime(timestamp, ns.WEEKLY_RESET_TIME)
         local index = floor(diff / 604800) % #ns.KEYSTONE_AFFIX_SCHEDULE + 1
         local affixID = ns.KEYSTONE_AFFIX_SCHEDULE[index]
         return affixID, affixID and ns.KEYSTONE_AFFIX_INTERNAL[affixID]
@@ -1516,10 +1449,9 @@ do
 
     function util:GetRaiderIOProfileUrl(...)
         local name, realm = util:GetNameRealm(...)
-        local realmSlug = util:GetRealmSlug(realm, true)
         local region = select(3, ...)
         region = region and type(region) == "string" and region:len() > 0 and region or ns.PLAYER_REGION
-        return format("https://raider.io/characters/%s/%s/%s?utm_source=addon", region, realmSlug, name), name, realm, realmSlug
+        return format("https://raider.io/characters/%s/%s/%s?utm_source=addon", region, realm, name), name, realm
     end
 
     local COPY_PROFILE_URL_POPUP = {
@@ -2458,7 +2390,6 @@ do
             region = region
         }
         profileCache[guid] = cache
-        _G.RaiderIO_MissingCharacters[format("%s-%s-%s", ns.PLAYER_REGION, name, util:GetRealmSlug(realm, true))] = true
     end
 
     local function OnPlayerEnteringWorld()
@@ -2508,12 +2439,8 @@ do
     end
 
     local function OnPlayerLogin()
-        ns.PLAYER_REGION, ns.PLAYER_REGION_ID = util:GetRegion() ---@diagnostic disable-line: assign-type-mismatch
         ns.PLAYER_FACTION, ns.PLAYER_FACTION_TEXT = util:GetFaction("player") ---@diagnostic disable-line: assign-type-mismatch
         ns.PLAYER_NAME, ns.PLAYER_REALM = util:GetNameRealm("player")
-        ns.PLAYER_REALM_SLUG = util:GetRealmSlug(ns.PLAYER_REALM)
-        _G.RaiderIO_LastCharacter = format("%s-%s-%s", ns.PLAYER_REGION, ns.PLAYER_NAME, ns.PLAYER_REALM_SLUG or ns.PLAYER_REALM)
-        _G.RaiderIO_MissingCharacters = {}
         callback:SendEvent("RAIDERIO_PLAYER_LOGIN")
         LoadModules()
     end
@@ -3449,7 +3376,7 @@ do
     end
 
     local function IsReady()
-        return ns.PLAYER_REGION ~= nil -- GetProfile will fail if called too early before the player info is properly loaded so we avoid doing that by safely checking if we're loaded ready
+        return ns.PLAYER_NAME ~= nil -- GetProfile will fail if called too early before the player info is properly loaded so we avoid doing that by safely checking if we're loaded ready
     end
 
     local pristine = {
