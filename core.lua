@@ -10,9 +10,7 @@ local band = bit.band
 local bnot = bit.bnot
 local bor = bit.bor
 local bxor = bit.bxor
-local lshift = bit.lshift
 local mod = bit.mod
-local rshift = bit.rshift
 
 -- constants.lua (ns)
 -- dependencies: none
@@ -31,10 +29,6 @@ do
     ---@field public PLAYER_NAME string @The name of the player character
     ---@field public PLAYER_REALM string @The realm of the player character
     ---@field public PLAYER_REALM_SLUG string @The realm slug of the player character
-    ---@field public OUTDATED_CUTOFF number @Seconds before we start looking at the data as out-of-date
-    ---@field public OUTDATED_BLOCK_CUTOFF number @Seconds before we block future score showing
-    ---@field public PROVIDER_DATA_TYPE number[] @Data Type enum
-    ---@field public LOOKUP_MAX_SIZE number @The maximum index we can use in a table before we start to get errors
     ---@field public CURRENT_SEASON number @The current mythic keystone season
     ---@field public HEADLINE_MODE table<string, number> @Enum over headline modes
     ---@field public ROLE_ICONS RoleIcons @Collection of roles and their icons
@@ -62,12 +56,7 @@ do
     ns.PLAYER_REGION_ID = nil
     ns.PLAYER_FACTION = nil
     ns.PLAYER_FACTION_TEXT = nil
-    ns.OUTDATED_CUTOFF = 86400 * 3 -- number of seconds before we start warning about stale data (warning the user should update their addon)
-    ns.OUTDATED_BLOCK_CUTOFF = 86400 * 7 -- number of seconds before we hide the data (block showing score as its most likely inaccurate)
-    ns.PROVIDER_DATA_TYPE = {MythicKeystone = 1, Raid = 2}
-    ns.LOOKUP_MAX_SIZE = floor(2^18-1)
     ns.CURRENT_SEASON = 1
-    ns.RAIDERIO_ADDON_DOWNLOAD_URL = "https://rio.gg/addon"
 
     ns.HEADLINE_MODE = {
         CURRENT_SEASON = 0,
@@ -319,40 +308,6 @@ end
 -- data.lua (ns)
 -- dependencies: constants
 do
-
-    ---@class CharacterProfile
-    ---@field public name string
-    ---@field public realm string
-    ---@field public faction string @"alliance", "horde"
-    ---@field public race number
-    ---@field public class number
-
-    ---@class CharacterMythicKeystoneRun
-    ---@field public zone_id number
-    ---@field public level number
-    ---@field public upgrades number
-    ---@field public fraction number
-    ---@field public score number
-    ---@field public url string
-
-    ---@class CharacterCollection
-    ---@field public profile CharacterProfile
-    ---@field public mythic_keystone CharacterCollectionKeystones
-
-    ---@class CharacterCollectionKeystones
-    ---@field public all CharacterCollectionKeystoneProfile
-
-    ---@class CharacterCollectionKeystoneProfile
-    ---@field public score number
-    ---@field public best CharacterMythicKeystoneRun
-    ---@field public runs CharacterMythicKeystoneRun[]
-
-    ---@class Character
-
-    ---@return Character<string, CharacterCollection>
-    function ns:GetClientData()
-        return ns.CLIENT_CHARACTERS
-    end
 
     ---@class GuildProfile
     ---@field public name string
@@ -803,7 +758,6 @@ do
         showScoreInCombat = true,
         showScoreModifier = false, -- NEW in 9.0
         disableScoreColors = false,
-        enableClientEnhancements = true,
         showClientGuildBest = true,
         displayWeeklyGuildBest = false,
         showRaiderIOProfile = true,
@@ -1101,13 +1055,6 @@ do
         local loc = date("*t", ts)
         loc.isdst = false
         return difftime(time(loc), time(utc)) ---@diagnostic disable-line: param-type-mismatch
-    end
-
-    ---@param dateString string @A date like "2017-06-03T00:41:07Z"
-    ---@return number @A time() number
-    function util:GetTimeFromDateString(dateString)
-        local year, month, day, hours, minutes, seconds = dateString:match("^(%d+)%-(%d+)%-(%d+)T(%d+):(%d+):(%d+).*Z$")
-        return time({ year = year, month = month, day = day, hour = hours, min = minutes, sec = seconds })
     end
 
     local REGION = ns:GetRegionData()
@@ -1650,13 +1597,12 @@ do
 end
 
 -- provider.lua
--- dependencies: module, callback, config, util
+-- dependencies: module, callback, util
 do
 
     ---@class ProviderModule : Module
     local provider = ns:NewModule("Provider") ---@type ProviderModule
     local callback = ns:GetModule("Callback") ---@type CallbackModule
-    local config = ns:GetModule("Config") ---@type ConfigModule
     local util = ns:GetModule("Util") ---@type UtilModule
 
     ---@class DatabaseRaid
@@ -1688,280 +1634,12 @@ do
     ---@field public date string @"2017-06-03T00:41:07Z"
     ---@field public db table
     ---@field public lookup table
-    ---@field public queued boolean @Added dynamically in AddProvider - true when added, later set to false once past the queue check
-    ---@field public desynced boolean @Added dynamically in AddProvider - nil or true if provider tables are desynced
-    ---@field public outdated number @Added dynamically in AddProvider - nil or number of seconds past our time()
-    ---@field public blocked number @Added dynamically in AddProvider - nil or number of seconds past our time()
-    ---@field public blockedPurged boolean @Added dynamically in AddProvider - if true it means the provider is just an empty shell without any data
 
     ---@type DataProvider[]
     local providers = {}
 
-    local function CheckQueuedProviders()
-        local desynced
-        local outdated
-        local blocked
-        for i = #providers, 1, -1 do
-            local provider = providers[i]
-            if provider.queued then
-                provider.queued = false
-                if provider.desynced then
-                    desynced = true
-                end
-                if provider.blocked then
-                    blocked = true
-                elseif provider.outdated then
-                    outdated = outdated and max(outdated, provider.outdated) or provider.outdated
-                end
-                if provider.region ~= ns.PLAYER_REGION then
-                    DisableAddOn(provider.name)
-                    table.wipe(provider)
-                    table.remove(providers, i)
-                elseif provider.blocked and provider.data == ns.PROVIDER_DATA_TYPE.MythicKeystone and false then -- TODO: do not purge the data just keep it labeled as blocked this way we can always lookup the players own data and still show the warning that its expired
-                    provider.blockedPurged = true
-                    if provider.db then table.wipe(provider.db) end
-                    if provider.lookup then table.wipe(provider.lookup) end
-                end
-            end
-            if not provider.desynced and not provider.blocked and provider.data == ns.PROVIDER_DATA_TYPE.MythicKeystone then
-                ns.CURRENT_SEASON = max(ns.CURRENT_SEASON, provider.currentSeasonId)
-            end
-        end
-        if desynced then
-            ns.Print(format(L.OUT_OF_SYNC_DATABASE_S, addonName))
-        elseif blocked or outdated then
-            ns.Print(format(L.OUTDATED_EXPIRED_ALERT, addonName, ns.RAIDERIO_ADDON_DOWNLOAD_URL))
-        end
-    end
-
-    local function OnPlayerLogin()
-        CheckQueuedProviders()
-        provider:Enable()
-    end
-
-    function provider:OnLoad()
-        callback:RegisterEventOnce(OnPlayerLogin, "RAIDERIO_PLAYER_LOGIN")
-    end
-
     function provider:GetProviders()
         return providers
-    end
-
-    function provider:GetProviderByType(dataType, optionalRegion)
-        for i = 1, #providers do
-            local provider = providers[i]
-            if provider.data == dataType and (not optionalRegion or provider.region == optionalRegion) then
-                return provider
-            end
-        end
-    end
-
-    ---@param dateString string @The date string from the provider
-    ---@return number?, boolean? @arg1 is seconds difference between now and the date in the provider. arg2 is true if we should block from showing data from this provider
-    local function GetOutdatedAndBlockState(dateString)
-        local dateAsTime = util:GetTimeFromDateString(dateString)
-        local tzOffset = util:GetTimeZoneOffset(dateAsTime)
-        local timeDiff = time() - dateAsTime - tzOffset
-        if timeDiff > ns.OUTDATED_CUTOFF then
-            if timeDiff > ns.OUTDATED_BLOCK_CUTOFF then
-                return timeDiff - ns.OUTDATED_BLOCK_CUTOFF, timeDiff > ns.OUTDATED_BLOCK_CUTOFF
-            end
-            return timeDiff - ns.OUTDATED_CUTOFF
-        end
-    end
-
-    local function GetExistingProvider(dataType, region)
-        for i = 1, #providers do
-            local provider = providers[i]
-            if provider.data == dataType and provider.region == region then
-                return provider
-            end
-        end
-    end
-
-    ---@param data DataProvider
-    function provider:AddProvider(data)
-        -- we only add providers until we enter the world, then we stop accepting additional providers as we are considered done loading
-        if self:IsEnabled() then
-            return false
-        end
-        -- sanity check that the data structure is as we expect it to be
-        assert(type(data) == "table", "Raider.IO Provider expects Add(data) where data is a table.")
-        assert(type(data.name) == "string" and type(data.data) == "number" and type(data.region) == "string" and type(data.date) == "string", "Raider.IO Provider expects AddProvider(data) where data is a table and has the appropriate structure expected of a data provider.")
-        -- expand with additional information
-        data.outdated, data.blocked = GetOutdatedAndBlockState(data.date)
-        data.queued = true
-        -- find existing provider table and expand it, otherwise insert new table
-        local provider = GetExistingProvider(data.data, data.region)
-        if provider then
-            if provider.date ~= data.date then
-                provider.desynced = true
-            end
-            for k, v in pairs(data) do
-                provider[k] = provider[k] or v
-            end
-            table.wipe(data)
-            if provider.data == ns.PROVIDER_DATA_TYPE.Raid then
-                ---@param raid DatabaseRaid
-                local function PopulateRaidWithDungeon(raid)
-                    if not raid or not raid.id or raid.dungeon then
-                        return
-                    end
-                    raid.dungeon = util:GetRaidByID(raid.id)
-                end
-                for _, raid in ipairs({ provider.currentRaid, provider.previousRaid }) do
-                    PopulateRaidWithDungeon(raid)
-                end
-                for _, raids in ipairs({ provider.currentRaids, provider.previousRaids }) do
-                    if raids then
-                        for _, raid in ipairs(raids) do
-                            PopulateRaidWithDungeon(raid)
-                        end
-                    end
-                end
-            end
-        else
-            table.insert(providers, data)
-        end
-        -- we successfully added the new provider
-        return true
-    end
-
-    local function BinarySearchGetIndexFromName(data, name, startIndex, endIndex)
-        local minIndex = startIndex
-        local maxIndex = endIndex
-        local mid, current, cmp
-
-        while minIndex <= maxIndex do
-            mid = floor((maxIndex + minIndex) / 2)
-            current = data[mid]
-            cmp = strcmputf8i(current, name)
-            if cmp == 0 then
-                return mid, current
-            elseif cmp < 0 then
-                minIndex = mid + 1
-            else
-                maxIndex = mid - 1
-            end
-        end
-    end
-
-    -- TODO: can this be part of the provider? we can see if we can make a more dynamic system
-    local ENCODER_MYTHICPLUS_FIELDS = {
-        CURRENT_SCORE       = 1,  -- current season score
-        CURRENT_ROLES       = 2,  -- current season roles
-        PREVIOUS_SCORE      = 3,  -- previous season score
-        PREVIOUS_ROLES      = 4,  -- previous season roles
-        MAIN_CURRENT_SCORE  = 5,  -- main's current season score
-        MAIN_CURRENT_ROLES  = 6,  -- main's current season roles
-        MAIN_PREVIOUS_SCORE = 7,  -- main's previous season score
-        MAIN_PREVIOUS_ROLES = 8,  -- main's previous season roles
-        DUNGEON_RUN_COUNTS  = 9,  -- number of runs this season for 5+, 10+, 15+, and 20+
-        DUNGEON_LEVELS      = 10, -- dungeon levels and stars for each dungeon completed
-        DUNGEON_BEST_INDEX  = 11  -- best dungeon index
-    }
-
-    -- TODO: can this be part of the provider? we can see if we can make a more dynamic system
-    local ENCODER_RAIDING_FIELDS = {
-        CURRENT_FULL_PROGRESS = 1,
-        PREVIOUS_FULL_PROGRESS = 2,
-        PREVIOUS_SUMMARY_PROGRESS = 3,
-        MAINS_CURRENT_SUMMARY_PROGRESS = 4,
-    }
-
-    ---@param provider DataProvider
-    ---@return table?, number?, string?, string?, string?
-    local function SearchForBucketByName(provider, lookup, data, name, realm)
-        local internalRealm = realm
-        local realmData = data[realm]
-        if not realmData then
-            for rn, rd in pairs(data) do
-                if rn ~= realm and strcmputf8i(rn, realm) == 0 then
-                    internalRealm = rn
-                    realmData = rd
-                    break
-                end
-            end
-        end
-        if not realmData then
-            return
-        end
-        local nameIndex, internalName = BinarySearchGetIndexFromName(realmData, name, 2, #realmData)
-        if not nameIndex then
-            return
-        end
-        local bucket, baseOffset, guid
-        if provider.data == ns.PROVIDER_DATA_TYPE.MythicKeystone then
-            local bucketID = 1
-            bucket = lookup[bucketID]
-            baseOffset = 1 + realmData[1] + (nameIndex - 2) * provider.recordSizeInBytes
-            guid = provider.data .. ":" .. provider.region .. ":" .. bucketID .. ":" .. baseOffset
-        elseif provider.data == ns.PROVIDER_DATA_TYPE.Raid then
-            local bucketID = 1
-            bucket = lookup[bucketID]
-            baseOffset = 1 + realmData[1] + (nameIndex - 2) * provider.recordSizeInBytes
-            guid = provider.data .. ":" .. provider.region .. ":" .. bucketID .. ":" .. baseOffset
-        end
-        return bucket, baseOffset, guid, internalName, internalRealm
-    end
-
-    local function ReadBitsFromString(data, offset, length)
-        local value = 0
-        local readOffset = 0
-        local firstByteShift = offset % 8
-        local bytesToRead = ceil((length + firstByteShift) / 8)
-        while readOffset < length do
-            local byte = strbyte(data, 1 + floor((offset + readOffset) / 8))
-            local bitsRead = 0
-            if readOffset == 0 then
-                if bytesToRead == 1 then
-                    local availableBits = length - readOffset
-                    value = band(rshift(byte, firstByteShift), ((lshift(1, availableBits)) - 1))
-                    bitsRead = length
-                else
-                    value = rshift(byte, firstByteShift)
-                    bitsRead = 8 - firstByteShift
-                end
-            else
-                local availableBits = length - readOffset
-                if availableBits < 8 then
-                    value = value + lshift(band(byte, (lshift(1, availableBits) - 1)), readOffset)
-                    bitsRead = bitsRead + availableBits
-                else
-                    value = value + lshift(byte, readOffset)
-                    bitsRead = bitsRead + min(8, length)
-                end
-            end
-            readOffset = readOffset + bitsRead
-        end
-        return value, offset + readOffset
-    end
-
-    local function DecodeBits6(value)
-        if value < 10 then
-            return value
-        end
-        return 10 + (value - 10) * 5
-    end
-
-    local function DecodeBits7(value)
-        if value < 20 then
-            return value
-        end
-        return 20 + (value - 20) * 4
-    end
-
-    local function DecodeBits8(value)
-        if value < 200 then
-            return value
-        end
-        return 200 + (value - 200) * 2
-    end
-
-    local DECODE_BITS_2_TABLE = { 0, 1, 2, 5 }
-
-    local function DecodeBits2(value)
-        return DECODE_BITS_2_TABLE[1 + value] or 0
     end
 
     -- TODO: can this be part of the provider? we can see if we can make a more dynamic system
@@ -2057,13 +1735,9 @@ do
     ---@field public roles OrderedRolesItem[] @table of roles associated with the score
 
     ---@class DataProviderMythicKeystoneProfile
-    ---@field public outdated number|nil @number or nil
     ---@field public hasRenderableData boolean @True if we have any actual data to render in the tooltip without the profile appearing incomplete or empty.
     ---@field public hasOverrideScore boolean @True if we override the score shown using in-game score data for the profile tooltip.
     ---@field public hasOverrideDungeonRuns boolean @True if we override the dungeon runs shown using in-game data for the profile tooltip.
-    ---@field public blocked number|nil @number or nil
-    ---@field public blockedPurged boolean|nil @True if the provider has been blocked and purged
-    ---@field public softBlocked number|nil @number or nil - Only defined when the profile looked up is the players own profile
     ---@field public isEnhanced boolean|nil @true if client enhanced data (fractionalTime and .dungeonTimes are 1 for timed and 3 for depleted, but when enhanced it's the actual time fraction)
     ---@field public currentScore number
     ---@field public originalCurrentScore number @If set to a number, it means we did override the score but kept a backup of the original here
@@ -2126,43 +1800,12 @@ do
     ---@field public label string
     ---@field public text string
 
-    local CLIENT_CHARACTERS = ns:GetClientData()
     local DUNGEONS = ns:GetDungeonData()
 
     ---@param a SortedDungeon
     ---@param b SortedDungeon
     local function SortDungeons(a, b)
         return strcmputf8i(a.sortOrder, b.sortOrder) < 0
-    end
-
-    ---@param results DataProviderMythicKeystoneProfile
-    local function ApplyWeeklyAffixForDungeons(results, bucket, bitOffset, weeklyAffixInternal)
-        local dungeons = {}
-        local dungeonUpgrades = {}
-        local dungeonTimes = {}
-        for i = 1, #DUNGEONS do
-            dungeons[i], bitOffset = ReadBitsFromString(bucket, bitOffset, 6)
-            dungeonUpgrades[i], bitOffset = ReadBitsFromString(bucket, bitOffset, 2)
-            dungeonTimes[i] = 3 - dungeonUpgrades[i]
-            results.hasRenderableData = results.hasRenderableData or dungeons[i] > 0
-        end
-        results[weeklyAffixInternal .. "Dungeons"] = dungeons
-        results[weeklyAffixInternal .. "DungeonUpgrades"] = dungeonUpgrades
-        results[weeklyAffixInternal .. "DungeonTimes"] = dungeonTimes
-        return bitOffset
-    end
-
-    ---@param results DataProviderMythicKeystoneProfile
-    local function ApplyWeeklyAffixForDungeonBest(results, bucket, bitOffset, weeklyAffixInternal)
-        local value, bitOffset = ReadBitsFromString(bucket, bitOffset, 4)
-        local maxDungeonIndex = 1 + value
-        if maxDungeonIndex > #DUNGEONS then
-            maxDungeonIndex = 1
-        end
-        results[weeklyAffixInternal .. "MaxDungeonIndex"] = maxDungeonIndex
-        results[weeklyAffixInternal .. "MaxDungeonLevel"] = results[weeklyAffixInternal .. "Dungeons"][maxDungeonIndex]
-        results[weeklyAffixInternal .. "MaxDungeon"] = DUNGEONS[maxDungeonIndex]
-        return bitOffset
     end
 
     ---@param results DataProviderMythicKeystoneProfile
@@ -2339,119 +1982,6 @@ do
         }
     end
 
-    ---@param results DataProviderMythicKeystoneProfile
-    local function ApplyClientDataToMythicKeystoneData(results, name, realm)
-        if not CLIENT_CHARACTERS or not config:Get("enableClientEnhancements") then
-            return
-        end
-        local nameAndRealm = name .. "-" .. realm
-        local clientData = CLIENT_CHARACTERS[nameAndRealm]
-        if not clientData then
-            return
-        end
-        local keystoneData = clientData.mythic_keystone
-        results.isEnhanced = true
-        results.currentScore = keystoneData.all.score
-        local maxDungeonIndex = 0
-        local maxDungeonTime = 999
-        local maxDungeonLevel = 0
-        local maxDungeonScore = 0
-        local maxDungeonUpgrades = 0
-        for i = 1, #keystoneData.all.runs do
-            local run = keystoneData.all.runs[i]
-            results.dungeons[i] = run.level
-            results.dungeonUpgrades[i] = run.upgrades
-            results.dungeonTimes[i] = run.fraction
-            if run.upgrades > 0 and (run.score > maxDungeonScore or (run.score == maxDungeonScore and run.fraction < maxDungeonTime)) then
-                maxDungeonIndex = i
-                maxDungeonTime = run.fraction
-                maxDungeonLevel = run.level
-                maxDungeonScore = run.score
-                maxDungeonUpgrades = run.upgrades
-            end
-        end
-        if maxDungeonIndex > 0 then
-            results.maxDungeon = DUNGEONS[maxDungeonIndex]
-            results.maxDungeonLevel = maxDungeonLevel
-            results.maxDungeonUpgrades = maxDungeonUpgrades
-        end
-    end
-
-    ---@param bucket table
-    ---@param baseOffset number
-    ---@param encodingOrder number[]
-    ---@param providerOutdated number
-    ---@param providerBlocked number
-    ---@param name? string
-    ---@param realm? string
-    ---@param region? string
-    local function UnpackMythicKeystoneData(bucket, baseOffset, encodingOrder, providerOutdated, providerBlocked, name, realm, region)
-        ---@type DataProviderMythicKeystoneProfile
-        local results = { outdated = providerOutdated, hasRenderableData = false }
-        if providerBlocked then
-            if name and util:IsUnitPlayer(name, realm, region) then
-                results.softBlocked = providerBlocked
-            else
-                results.blocked = providerBlocked
-                return results
-            end
-        end
-        local bitOffset = (baseOffset - 1) * 8
-        local value
-        for encoderIndex = 1, #encodingOrder do
-            local field = encodingOrder[encoderIndex]
-            if field == ENCODER_MYTHICPLUS_FIELDS.CURRENT_SCORE then
-                results.currentScore, bitOffset = ReadBitsFromString(bucket, bitOffset, 12)
-                results.hasRenderableData = results.hasRenderableData or results.currentScore > 0
-            elseif field == ENCODER_MYTHICPLUS_FIELDS.CURRENT_ROLES then
-                value, bitOffset = ReadBitsFromString(bucket, bitOffset, 7)
-                results.currentRoleOrdinalIndex = 1 + value -- indexes are one-based
-            elseif field == ENCODER_MYTHICPLUS_FIELDS.PREVIOUS_SCORE then
-                results.previousScore, bitOffset = ReadBitsFromString(bucket, bitOffset, 12)
-                results.previousScoreSeason, bitOffset = ReadBitsFromString(bucket, bitOffset, 2)
-                results.hasRenderableData = results.hasRenderableData or results.previousScore > 0
-            elseif field == ENCODER_MYTHICPLUS_FIELDS.PREVIOUS_ROLES then
-                value, bitOffset = ReadBitsFromString(bucket, bitOffset, 7)
-                results.previousRoleOrdinalIndex = 1 + value -- indexes are one-based
-            elseif field == ENCODER_MYTHICPLUS_FIELDS.MAIN_CURRENT_SCORE then
-                results.mainCurrentScore, bitOffset = ReadBitsFromString(bucket, bitOffset, 12)
-                results.hasRenderableData = results.hasRenderableData or results.mainCurrentScore > 0
-            elseif field == ENCODER_MYTHICPLUS_FIELDS.MAIN_CURRENT_ROLES then
-                value, bitOffset = ReadBitsFromString(bucket, bitOffset, 7)
-                results.mainCurrentRoleOrdinalIndex = 1 + value -- indexes are one-based
-            elseif field == ENCODER_MYTHICPLUS_FIELDS.MAIN_PREVIOUS_SCORE then
-                value, bitOffset = ReadBitsFromString(bucket, bitOffset, 10)
-                results.mainPreviousScore = 10 * value
-                results.mainPreviousScoreSeason, bitOffset = ReadBitsFromString(bucket, bitOffset, 2)
-                results.hasRenderableData = results.hasRenderableData or results.mainPreviousScore > 0
-            elseif field == ENCODER_MYTHICPLUS_FIELDS.MAIN_PREVIOUS_ROLES then
-                value, bitOffset = ReadBitsFromString(bucket, bitOffset, 7)
-                results.mainPreviousRoleOrdinalIndex = 1 + value -- indexes are one-based
-            elseif field == ENCODER_MYTHICPLUS_FIELDS.DUNGEON_RUN_COUNTS then
-                value, bitOffset = ReadBitsFromString(bucket, bitOffset, 8)
-                results.keystoneFivePlus = DecodeBits8(value)
-                value, bitOffset = ReadBitsFromString(bucket, bitOffset, 8)
-                results.keystoneTenPlus = DecodeBits8(value)
-                value, bitOffset = ReadBitsFromString(bucket, bitOffset, 8)
-                results.keystoneFifteenPlus = DecodeBits8(value)
-                value, bitOffset = ReadBitsFromString(bucket, bitOffset, 8)
-                results.keystoneTwentyPlus = DecodeBits8(value)
-                results.hasRenderableData = results.hasRenderableData or results.keystoneFivePlus > 0 or results.keystoneTenPlus > 0 or results.keystoneFifteenPlus > 0 or results.keystoneTwentyPlus > 0
-            elseif field == ENCODER_MYTHICPLUS_FIELDS.DUNGEON_LEVELS then
-                bitOffset = ApplyWeeklyAffixForDungeons(results, bucket, bitOffset, "fortified")
-                bitOffset = ApplyWeeklyAffixForDungeons(results, bucket, bitOffset, "tyrannical")
-            elseif field == ENCODER_MYTHICPLUS_FIELDS.DUNGEON_BEST_INDEX then
-                bitOffset = ApplyWeeklyAffixForDungeonBest(results, bucket, bitOffset, "fortified")
-                bitOffset = ApplyWeeklyAffixForDungeonBest(results, bucket, bitOffset, "tyrannical")
-            end
-        end
-        ApplyWeeklyAffixWrapper(results)
-        ApplySortedDungeonsForAffix(results)
-        ApplySortedMilestonesForAffix(results)
-        -- ApplyClientDataToMythicKeystoneData(results, name, realm) -- TODO: weekly affix handling so we disable this until we know what kind of data we expect here
-        return results
-    end
-
     ---@class DataProviderRaidProgress
     ---@field public progressCount number
     ---@field public difficulty number
@@ -2459,7 +1989,7 @@ do
     ---@field public raid DatabaseRaid
 
     ---@class DataProviderRaidProfile
-    ---@field public outdated number|nil @number or nil
+    ---@field public currentRaids? DatabaseRaid[]
     ---@field public hasRenderableData boolean @True if we have any actual data to render in the tooltip without the profile appearing incomplete or empty.
     ---@field public progress DataProviderRaidProgress[]
     ---@field public mainProgress? DataProviderRaidProgress[]
@@ -2528,13 +2058,14 @@ do
     end
 
     ---@param results DataProviderRaidProfile
-    ---@param provider DataProvider
-    local function SummarizeRaidProgress(results, provider)
+    ---@param currentRaids DatabaseRaid[]
+    ---@param previousRaids DatabaseRaid[]
+    local function SummarizeRaidProgress(results, currentRaids, previousRaids)
         local sortedProgress = results.sortedProgress
         local raidProgress = results.raidProgress
         ---@param isMainProgress boolean
         local function populateRaidProgress(isMainProgress)
-            for raidsIndex, raids in ipairs({ provider.currentRaids, provider.previousRaids }) do
+            for raidsIndex, raids in ipairs({ currentRaids, previousRaids }) do
                 local isCurrentRaid = raidsIndex == 1
                 for i = 1, #raids do
                     local raid = raids[i]
@@ -2624,97 +2155,14 @@ do
         end
     end
 
-    ---@param bucket table
-    ---@param raid DatabaseRaid
-    ---@param offset number
     ---@param results DataProviderRaidProfile
-    ---@param field "mainProgress"|"previousProgress"|"progress"
-    local function UnpackSummaryRaidProgress(bucket, raid, offset, results, field)
-        local prog = { raid = raid } ---@type DataProviderRaidProgress
-        local bitOffset = offset
-        prog.difficulty, bitOffset = ReadBitsFromString(bucket, bitOffset, 2)
-        prog.progressCount, bitOffset = ReadBitsFromString(bucket, bitOffset, 4)
-        if prog.progressCount > 0 then
-            local temp = results[field]
-            if not temp then
-                temp = {}
-                results[field] = temp
-            end
-            temp[#temp + 1] = prog
-        end
-        return bitOffset
-    end
-
-    ---@param bucket table
-    ---@param raid DatabaseRaid
-    ---@param offset number
-    ---@param results DataProviderRaidProfile
-    local function UnpackFullRaidProgress(bucket, raid, offset, results)
-        local prog = { raid = raid, progressCount = 0 } ---@type DataProviderRaidProgress
-        local bitOffset = offset
-        local value
-        prog.difficulty, bitOffset = ReadBitsFromString(bucket, bitOffset, 2)
-        prog.killsPerBoss = {}
-        for i = 1, raid.bossCount do
-            value, bitOffset = ReadBitsFromString(bucket, bitOffset, 2)
-            prog.killsPerBoss[i] = DecodeBits2(value)
-            if prog.killsPerBoss[i] > 0 then
-                prog.progressCount = prog.progressCount + 1
-            end
-        end
-        if prog.progressCount > 0 then
-            results.progress[#results.progress + 1] = prog
-        end
-        return bitOffset
-    end
-
-    ---@param bucket table
-    ---@param baseOffset number
-    ---@param provider DataProvider
-    local function UnpackRaidData(bucket, baseOffset, provider)
-        local encodingOrder = provider.encodingOrder
-        local bitOffset = (baseOffset - 1) * 8
-        ---@type DataProviderRaidProfile
-        local results = {
-            outdated = provider.outdated,
-            progress = {},
-            previousProgress = nil,
-            mainProgress = nil,
-            sortedProgress = {},
-            raidProgress = {},
-            hasRenderableData = false
-        }
-        local value
-        local numCurrentRaids = #provider.currentRaids
-        local numPreviousRaids = #provider.previousRaids
-        for encoderIndex = 1, #encodingOrder do
-            local field = encodingOrder[encoderIndex]
-            if field == ENCODER_RAIDING_FIELDS.CURRENT_FULL_PROGRESS then
-                for raidIndex = 1, numCurrentRaids do
-                    for i = 1, 2 do
-                        bitOffset = UnpackFullRaidProgress(bucket, provider.currentRaids[raidIndex], bitOffset, results)
-                    end
-                end
-            elseif field == ENCODER_RAIDING_FIELDS.PREVIOUS_FULL_PROGRESS then
-                for raidIndex = 1, numPreviousRaids do
-                    bitOffset = UnpackFullRaidProgress(bucket, provider.previousRaids[raidIndex], bitOffset, results)
-                end
-            elseif field == ENCODER_RAIDING_FIELDS.PREVIOUS_SUMMARY_PROGRESS then
-                for raidIndex = 1, numPreviousRaids do
-                    local previousRaid = provider.previousRaids[raidIndex]
-                    for i = 1, 2 do
-                        bitOffset = UnpackSummaryRaidProgress(bucket, previousRaid, bitOffset, results, "previousProgress")
-                    end
-                end
-            elseif field == ENCODER_RAIDING_FIELDS.MAINS_CURRENT_SUMMARY_PROGRESS then
-                for raidIndex = 1, numCurrentRaids do
-                    local currentRaid = provider.currentRaids[raidIndex]
-                    for i = 1, 2 do
-                        bitOffset = UnpackSummaryRaidProgress(bucket, currentRaid, bitOffset, results, "mainProgress")
-                    end
-                end
-            end
-        end
+    ---@param currentRaids DatabaseRaid[]
+    ---@param previousRaids DatabaseRaid[]
+    local function ApplySortedRaidProgress(results, currentRaids, previousRaids)
+        results.currentRaids = currentRaids
+        results.sortedProgress = {}
+        results.raidProgress = {}
+        results.hasRenderableData = false
         if results.progress then
             for i = 1, #results.progress do
                 local prog = results.progress[i]
@@ -2772,8 +2220,7 @@ do
                 break
             end
         end
-        SummarizeRaidProgress(results, provider)
-        return results
+        SummarizeRaidProgress(results, currentRaids, previousRaids)
     end
 
     ---@class DataProviderCharacterProfile
@@ -2786,59 +2233,9 @@ do
     ---@field public mythicKeystoneProfile DataProviderMythicKeystoneProfile
     ---@field public raidProfile DataProviderRaidProfile
 
-    -- cache mythic keystone profiles for re-use after first query
-    ---@type DataProviderMythicKeystoneProfile[]
-    local mythicKeystoneProfileCache = {}
-
-    -- cache raid profiles for re-use after first query
-    ---@type DataProviderRaidProfile[]
-    local raidProfileCache = {}
-
     -- cache profiles for re-use after first query
     ---@type DataProviderCharacterProfile[]
     local profileCache = {}
-
-    ---@param provider DataProvider
-    local function GetMythicKeystoneProfile(provider, ...)
-        if provider.blockedPurged then
-            local _, _, name, realm = ...
-            local guid = provider.data .. ":" .. provider.region .. ":-1:-1:blockedPurged"
-            local cache = mythicKeystoneProfileCache[guid]
-            if cache then
-                return cache
-            end
-            local profile = UnpackMythicKeystoneData(nil, nil, nil, true, true, name, realm, provider.region) ---@diagnostic disable-line: param-type-mismatch
-            profile.blockedPurged = true
-            mythicKeystoneProfileCache[guid] = profile
-            return profile
-        end
-        local bucket, baseOffset, guid, name, realm = SearchForBucketByName(provider, ...)
-        if not bucket or not baseOffset or not guid then
-            return
-        end
-        local cache = mythicKeystoneProfileCache[guid]
-        if cache then
-            return cache
-        end
-        local profile = UnpackMythicKeystoneData(bucket, baseOffset, provider.encodingOrder, provider.outdated, provider.blocked, name, realm, provider.region)
-        mythicKeystoneProfileCache[guid] = profile
-        return profile
-    end
-
-    ---@param provider DataProvider
-    local function GetRaidProfile(provider, ...)
-        local bucket, baseOffset, guid = SearchForBucketByName(provider, ...)
-        if not bucket or not baseOffset or not guid then
-            return
-        end
-        local cache = raidProfileCache[guid]
-        if cache then
-            return cache
-        end
-        local profile = UnpackRaidData(bucket, baseOffset, provider)
-        raidProfileCache[guid] = profile
-        return profile
-    end
 
     local function CreateEmptyMythicKeystoneData()
         ---@type DataProviderMythicKeystoneProfile
@@ -2918,7 +2315,7 @@ do
         local guid = region .. " " .. realm .. " " .. name
         local cache = provider:GetProfile(name, realm, region)
         local mythicKeystoneProfile
-        if cache and cache.success and cache.mythicKeystoneProfile and not cache.mythicKeystoneProfile.blocked and cache.mythicKeystoneProfile.hasRenderableData then
+        if cache and cache.success and cache.mythicKeystoneProfile and cache.mythicKeystoneProfile.hasRenderableData then
             mythicKeystoneProfile = cache.mythicKeystoneProfile
         end
         if not mythicKeystoneProfile then
@@ -3020,10 +2417,6 @@ do
             table.sort(mythicKeystoneProfile.sortedDungeons, SortDungeons)
         end
         if mythicKeystoneProfile.hasOverrideScore or mythicKeystoneProfile.hasOverrideDungeonRuns then
-            mythicKeystoneProfile.blocked = nil
-            mythicKeystoneProfile.blockedPurged = nil
-            mythicKeystoneProfile.softBlocked = nil
-            mythicKeystoneProfile.outdated = nil
             mythicKeystoneProfile.hasRenderableData = true
         end
         if not cache then
@@ -3057,92 +2450,19 @@ do
             end
             return cache
         end
-        local mythicKeystoneProfile ---@type DataProviderMythicKeystoneProfile|nil
-        local raidProfile ---@type DataProviderRaidProfile|nil
-        for i = 1, #providers do
-            local provider = providers[i]
-            if provider.region == region then
-                local lookup = provider.lookup
-                local data = provider.db
-                if lookup and data then
-                    if provider.data == ns.PROVIDER_DATA_TYPE.MythicKeystone then
-                        if provider.blockedPurged then
-                            local tempMythicKeystoneProfile = GetMythicKeystoneProfile(provider, lookup, data, name, realm)
-                            if tempMythicKeystoneProfile and (not mythicKeystoneProfile or mythicKeystoneProfile.blockedPurged) then
-                                mythicKeystoneProfile = tempMythicKeystoneProfile
-                            end
-                        elseif not mythicKeystoneProfile then
-                            mythicKeystoneProfile = GetMythicKeystoneProfile(provider, lookup, data, name, realm)
-                        end
-                    elseif provider.data == ns.PROVIDER_DATA_TYPE.Raid then
-                        if not raidProfile then
-                            raidProfile = GetRaidProfile(provider, lookup, data, name, realm)
-                        end
-                    end
-                    if mythicKeystoneProfile and raidProfile then
-                        break
-                    end
-                end
-            end
-        end
-        if mythicKeystoneProfile and (not mythicKeystoneProfile.hasRenderableData and mythicKeystoneProfile.blocked) and not raidProfile then -- TODO: if we don't use blockedPurged functionality we have to then purge when the data is blocked and no rendering is available instead of checking the blockedPurged property
-            mythicKeystoneProfile = nil
-        end
         cache = {
-            success = (mythicKeystoneProfile or raidProfile) and true or false,
+            success = false,
             guid = guid,
             name = name,
             realm = realm,
-            region = region,
-            mythicKeystoneProfile = mythicKeystoneProfile,
-            raidProfile = raidProfile
+            region = region
         }
         profileCache[guid] = cache
-        if not cache.success then
-            _G.RaiderIO_MissingCharacters[format("%s-%s-%s", ns.PLAYER_REGION, name, util:GetRealmSlug(realm, true))] = true
-            return
-        end
-        return cache
-    end
-
-    ---@param bioSummary MythicPlusRatingSummary
-    local function ExpandSummaryWithChallengeModeMapData(bioSummary)
-        local mapIDs = C_ChallengeMode.GetMapTable()
-        for _, mapID in ipairs(mapIDs) do
-            local affixScores, bestOverAllScore
-            local mapRun
-            for _, run in ipairs(bioSummary.runs) do
-                if mapID == run.challengeModeID then
-                    affixScores, bestOverAllScore = C_MythicPlus.GetSeasonBestAffixScoreInfoForMap(mapID)
-                    mapRun = run
-                    break
-                end
-            end
-            if affixScores and mapRun then
-                for _, data in pairs(affixScores) do
-                    if data.name == "Fortified" then
-                        mapRun.fortified = data
-                    elseif data.name == "Tyrannical" then
-                        mapRun.tyrannical = data
-                    end
-                end
-            end
-        end
-    end
-
-    local function OverridePlayerData()
-        local bioSummary = C_PlayerInfo.GetPlayerMythicPlusRatingSummary and C_PlayerInfo.GetPlayerMythicPlusRatingSummary("player") ---@type MythicPlusRatingSummary
-        if bioSummary and bioSummary.currentSeasonScore then
-            ExpandSummaryWithChallengeModeMapData(bioSummary)
-            provider:OverrideProfile(ns.PLAYER_NAME, ns.PLAYER_REALM, bioSummary.currentSeasonScore, bioSummary.runs)
-        end
+        _G.RaiderIO_MissingCharacters[format("%s-%s-%s", ns.PLAYER_REGION, name, util:GetRealmSlug(realm, true))] = true
     end
 
     local function OnPlayerEnteringWorld()
-        table.wipe(mythicKeystoneProfileCache)
-        table.wipe(raidProfileCache)
         table.wipe(profileCache)
-        OverridePlayerData()
     end
 
     callback:RegisterEvent(OnPlayerEnteringWorld, "PLAYER_ENTERING_WORLD")
@@ -3438,31 +2758,6 @@ do
         return band(flag, mask) == mask
     end
 
-    local EASTER_EGG = {
-        ["eu"] = {
-            ["TarrenMill"] = {
-                ["Vladinator"] = "Raider.IO AddOn Author"
-            },
-            ["Ysondre"] = {
-                ["Isakem"] = "Raider.IO Developer"
-            }
-        },
-        ["us"] = {
-            ["Skullcrusher"] = {
-                ["Aspyrox"] = "Raider.IO Creator",
-                ["Ulsoga"] = "Raider.IO Creator",
-                ["Mccaffrey"] = "Killing Keys Since 1977!",
-                ["Oscassey"] = "Master of dis guys"
-            },
-            ["Thrall"] = {
-                ["Firstclass"] = "Author of mythicpl.us"
-            },
-            ["Tichondrius"] = {
-                ["Johnsamdi"] = "Raider.IO Developer"
-            }
-        }
-    }
-
     local function GetSeasonLabel(label, seasonId)
         if not seasonId then
             seasonId = ns.CURRENT_SEASON
@@ -3600,7 +2895,7 @@ do
             local unit = i == 0 and "player" or "party" .. i
             local name, realm = util:GetNameRealm(unit)
             local profile = provider:GetProfile(name, realm)
-            if profile and profile.mythicKeystoneProfile and not profile.mythicKeystoneProfile.blocked then
+            if profile and profile.mythicKeystoneProfile then
                 local level = profile.mythicKeystoneProfile.dungeons[dungeon.index]
                 if level > 0 then
                     index = index + 1
@@ -3850,9 +3145,7 @@ do
                 local keystoneProfile = profile.mythicKeystoneProfile
                 local raidProfile = profile.raidProfile
                 local isExtendedProfile = Has(state.options, render.Flags.PROFILE_TOOLTIP)
-                local isKeystoneBlockShown = keystoneProfile and ((isExtendedProfile or keystoneProfile.hasRenderableData) and not keystoneProfile.blocked)
-                local isBlocked = keystoneProfile and (keystoneProfile.blocked or keystoneProfile.softBlocked)
-                local isOutdated = keystoneProfile and keystoneProfile.outdated
+                local isKeystoneBlockShown = keystoneProfile and (isExtendedProfile or keystoneProfile.hasRenderableData)
                 local showRaidEncounters = config:Get("showRaidEncountersInProfile")
                 local isRaidBlockShown = raidProfile and ((isExtendedProfile and showRaidEncounters) or raidProfile.hasRenderableData) and (not isExtendedProfile or showRaidEncounters)
                 local isAnyBlockShown = isKeystoneBlockShown or isRaidBlockShown
@@ -3860,13 +3153,10 @@ do
                 local hasMod = Has(state.options, render.Flags.MOD)
                 local hasModSticky = Has(state.options, render.Flags.MOD_STICKY)
                 local showHeader = Has(state.options, render.Flags.SHOW_HEADER)
-                local showFooter = Has(state.options, render.Flags.SHOW_FOOTER)
                 local showPadding = Has(state.options, render.Flags.SHOW_PADDING)
                 local showName = Has(state.options, render.Flags.SHOW_NAME)
                 local showLFD = Has(state.options, render.Flags.SHOW_LFD)
-                local showTopLine = isAnyBlockShown or isBlocked or isOutdated
-                local showTopLinePadding = showTopLine and not isUnitTooltip and isExtendedProfile and showPadding
-                if showTopLine then
+                if isAnyBlockShown then
                     if isUnitTooltip then
                         if showPadding then
                             tooltip:AddLine(" ")
@@ -3993,53 +3283,10 @@ do
                     end
                     if isExtendedProfile then
                         if showRaidEncounters then
-                            local raidProvider = provider:GetProviderByType(ns.PROVIDER_DATA_TYPE.Raid, state.region)
-                            if raidProvider then
-                                AppendRaidProfileToTooltip(tooltip, raidProvider.currentRaids, raidProfile, state, showHeader, showLFD)
-                            end
+                            AppendRaidProfileToTooltip(tooltip, raidProfile.currentRaids, raidProfile, state, showHeader, showLFD)
                         end
                     else
                         AppendRaidProgressToTooltip(tooltip, raidProfile, state, hasMod or hasModSticky, showLFD)
-                    end
-                end
-                if showFooter then
-                    local easterEgg = EASTER_EGG[ns.PLAYER_REGION]
-                    if easterEgg then
-                        easterEgg = easterEgg[profile.realm]
-                        if easterEgg then
-                            easterEgg = easterEgg[profile.name] ---@diagnostic disable-line: cast-local-type
-                        end
-                    end
-                    if showPadding and (not showTopLinePadding or isAnyBlockShown) and (isBlocked or isOutdated or easterEgg) then
-                        tooltip:AddLine(" ")
-                    end
-                    if isBlocked then
-                        tooltip:AddLine(L.OUTDATED_EXPIRED_TITLE, 1, 0.85, 0)
-                        tooltip:AddLine(format(L.OUTDATED_DOWNLOAD_LINK, ns.RAIDERIO_ADDON_DOWNLOAD_URL), 1, 1, 1)
-                        if showPadding and easterEgg then
-                            tooltip:AddLine(" ")
-                        end
-                    elseif isOutdated then
-                        local secondsRemainingUntilBlocked = ns.OUTDATED_BLOCK_CUTOFF - isOutdated - ns.OUTDATED_CUTOFF
-                        local numDays = floor(secondsRemainingUntilBlocked / 86400 + 0.5)
-                        local numHours = floor(secondsRemainingUntilBlocked / 3600 + 0.5)
-                        local numMinutes = floor(secondsRemainingUntilBlocked / 60 + 0.5)
-                        if numDays >= 2 then
-                            tooltip:AddLine(format(L.OUTDATED_EXPIRES_IN_DAYS, numDays), 1, 0.85, 0)
-                        elseif numHours > 1 then
-                            tooltip:AddLine(format(L.OUTDATED_EXPIRES_IN_HOURS, numHours), 1, 0.85, 0)
-                        elseif numMinutes > 0 then
-                            tooltip:AddLine(format(L.OUTDATED_EXPIRES_IN_MINUTES, numMinutes), 1, 0.85, 0)
-                        else
-                            tooltip:AddLine(L.OUTDATED_EXPIRED_TITLE, 1, 0.85, 0)
-                        end
-                        tooltip:AddLine(format(L.OUTDATED_DOWNLOAD_LINK, ns.RAIDERIO_ADDON_DOWNLOAD_URL), 1, 1, 1)
-                        if showPadding and easterEgg then
-                            tooltip:AddLine(" ")
-                        end
-                    end
-                    if easterEgg then
-                        tooltip:AddLine(easterEgg, 0.9, 0.8, 0.5)
                     end
                 end
                 -- profile added to tooltip successfully
@@ -4206,9 +3453,6 @@ do
     end
 
     local pristine = {
-        AddProvider = function(...)
-            return provider:AddProvider(...)
-        end,
         GetProfile = function(arg1, arg2, ...)
             if not IsReady() then
                 return
@@ -4251,12 +3495,6 @@ do
     }
 
     local private = {
-        AddProvider = function(...)
-            if not IsSafe() then
-                return
-            end
-            return pristine.AddProvider(...)
-        end,
         GetProfile = function(...)
             if not IsSafe() then
                 return
@@ -4281,19 +3519,9 @@ do
             end
             return pristine.GetScoreForKeystone(...)
         end,
-        -- DEPRECATED: these are here just to help mitigate the transition but do avoid using these as they will probably go away during Shadowlands
-        ProfileOutput = setmetatable({}, { __index = function() return 0 end }), -- returns 0 for any query
-        TooltipProfileOutput = setmetatable({}, { __index = function() return 0 end }), -- returns 0 for any query
-        DataProvider = setmetatable({}, { __index = function() return 0 end }), -- returns 0 for any query
-        HasPlayerProfile = function(...) return _G.RaiderIO.GetProfile(...) end, -- passes the request to the GetProfile API (if its there then it exists)
-        GetPlayerProfile = function(mask, ...) return _G.RaiderIO.GetProfile(...) end, -- skips the mask and passes the rest to the GetProfile API
-        ShowTooltip = function(tooltip, mask, ...) return _G.RaiderIO.ShowProfile(tooltip, ...) end, -- skips the mask and passes the rest to the ShowProfile API
-        GetRaidDifficultyColor = function(difficulty) local rd = ns.RAID_DIFFICULTY[difficulty] local t if rd then t = { rd.color[1], rd.color[2], rd.color[3], rd.color.hex } end return t end, -- returns the color table for the queried raid difficulty
-        GetScore = function() end, -- deprecated early BfA so we just return nothing
     }
 
     ---@class RaiderIOInterface
-    ---@field public AddProvider function @For internal RaiderIO use only. Please do not call this function.
     ---@field public GetProfile function @Returns a table containing the characters profile and data from the different data providers like mythic keystones and raiding. Usage: `RaiderIO.GetProfile(name, realm, faction[, region])` or `RaiderIO.GetProfile(unit)`
     ---@field public ShowProfile function @Returns true or false depending if the profile could be drawn on the provided tooltip. `RaiderIO.ShowProfile(tooltip, name, realm, faction[, region])` or `RaiderIO.ShowProfile(tooltip, unit, faction[, region])`
     ---@field public GetScoreColor function @Returns the color (r, g, b) for a given score. `RaiderIO.GetScoreColor(score[, isPreviousSeason])`
@@ -4502,7 +3730,7 @@ do
     ---@param profile DataProviderCharacterProfile
     local function GetScore(profile)
         local keystoneProfile = profile.mythicKeystoneProfile
-        if not keystoneProfile or keystoneProfile.blocked then
+        if not keystoneProfile then
             return
         end
         local currentScore = keystoneProfile.mplusCurrent.score
@@ -4534,7 +3762,7 @@ do
         end
         local name, realm = util:GetNameRealm(nameLink)
         local profile = provider:GetProfile(name, realm)
-        if not profile or not profile.mythicKeystoneProfile or profile.mythicKeystoneProfile.blocked then
+        if not profile or not profile.mythicKeystoneProfile then
             return false
         end
         local score = GetScore(profile)
@@ -6111,19 +5339,6 @@ do
         OnCancel = nil
     }
 
-    ---@class RaiderIOSettingsModuleColumn
-    ---@field public icon number|string
-    ---@field public text string
-    ---@field public check "checkButton"|"checkButton2"|"checkButton3"
-    ---@field public addon "addon1"|"addon2"|"addon3"
-
-    ---@type RaiderIOSettingsModuleColumn[]
-    local databaseModuleColumns = {
-        { icon = 525134, text = L.DB_MODULES_HEADER_MYTHIC_PLUS, check = "checkButton", addon = "addon1" }, -- 525134 = inv_relics_hourglass
-        { icon = 254652, text = L.DB_MODULES_HEADER_RAIDING, check = "checkButton2", addon = "addon2" }, -- 254652 = achievement_boss_ragnaros
-        { icon = 442272, text = L.DB_MODULES_HEADER_RECRUITMENT, check = "checkButton3", addon = "addon3" }, -- 442272 = achievement_guildperk_everybodysfriend
-    }
-
     local function CreateOptions()
         local configParentFrame = CreateFrame("Frame", nil, UIParent, BackdropTemplateMixin and "BackdropTemplate")
         configParentFrame:SetSize(400, 600)
@@ -6207,26 +5422,6 @@ do
         local function Save_OnClick()
             Close_OnClick()
             local reload
-            for i = 1, #configOptions.modules do
-                local f = configOptions.modules[i]
-                if f.isModuleToggle then
-                    for _, column in ipairs(databaseModuleColumns) do
-                        local check = f[column.check]
-                        local addon = f[column.addon]
-                        local checked = check:GetChecked()
-                        local loaded = IsAddOnLoaded(addon)
-                        if checked then
-                            if not loaded then
-                                reload = 1
-                                EnableAddOn(addon)
-                            end
-                        elseif loaded then
-                            reload = 1
-                            DisableAddOn(addon)
-                        end
-                    end
-                end
-            end
             for i = 1, #configOptions.options do
                 local f = configOptions.options[i]
                 local checked = f.checkButton:GetChecked()
@@ -6264,7 +5459,6 @@ do
         end
 
         configOptions = {
-            modules = {},
             options = {},
             radios = {},
             backdrop = { -- TODO: 9.0
@@ -6282,12 +5476,10 @@ do
                         f.text:SetVertexColor(0.5, 0.5, 0.5)
                         f.help.icon:SetVertexColor(0.5, 0.5, 0.5)
                         f.checkButton:SetEnabled(false)
-                        f.checkButton2:SetEnabled(false)
                     else
                         f.text:SetVertexColor(1, 1, 1)
                         f.help.icon:SetVertexColor(1, 1, 1)
                         f.checkButton:SetEnabled(true)
-                        f.checkButton2:SetEnabled(true)
                     end
                 end
                 if f.isFakeChecked then
@@ -6307,18 +5499,6 @@ do
         end
 
         function configOptions.Update(self)
-            for i = 1, #self.modules do
-                local f = self.modules[i]
-                if f.isModuleToggle then
-                    for _, column in ipairs(databaseModuleColumns) do
-                        local check = f[column.check]
-                        local addon = f[column.addon]
-                        check:SetChecked(IsAddOnLoaded(addon))
-                        local _, addonTitle = GetAddOnInfo(addon)
-                        check:SetShown(addonTitle ~= nil)
-                    end
-                end
-            end
             for i = 1, #self.options do
                 local f = self.options[i]
                 f.checkButton:SetChecked(config:Get(f.cvar) ~= false)
@@ -6336,8 +5516,6 @@ do
         ---@field public bg Texture
         ---@field public text FontString
         ---@field public checkButton CheckButton
-        ---@field public checkButton2 CheckButton
-        ---@field public checkButton3 CheckButton
         ---@field public help Frame
         ---@field public tooltip? string
 
@@ -6367,16 +5545,6 @@ do
             widget.checkButton:Hide()
             widget.checkButton:SetPoint("RIGHT", -4, 0)
             widget.checkButton:SetScale(0.7)
-
-            widget.checkButton2 = CreateFrame("CheckButton", nil, widget, "UICheckButtonTemplate") ---@diagnostic disable-line: param-type-mismatch
-            widget.checkButton2:Hide()
-            widget.checkButton2:SetPoint("RIGHT", widget.checkButton, "LEFT", -4, 0)
-            widget.checkButton2:SetScale(0.7)
-
-            widget.checkButton3 = CreateFrame("CheckButton", nil, widget, "UICheckButtonTemplate") ---@diagnostic disable-line: param-type-mismatch
-            widget.checkButton3:Hide()
-            widget.checkButton3:SetPoint("RIGHT", widget.checkButton2, "LEFT", -4, 0)
-            widget.checkButton3:SetScale(0.7)
 
             widget.checkButton.fakeCheck = widget.checkButton:CreateTexture(nil, "OVERLAY")
             widget.checkButton.fakeCheck:Hide()
@@ -6430,33 +5598,6 @@ do
             local frame = self:CreateWidget("Frame", nil, parentFrame)
             frame.bg:Hide()
             frame.text:SetText(text)
-            return frame
-        end
-
-        ---@class RaiderIOSettingsModuleToggleWidget : RaiderIOSettingsBaseWidget
-        ---@field public isModuleToggle boolean
-        ---@field public addon1? string
-        ---@field public addon2? string
-        ---@field public addon3? string
-
-        function configOptions.CreateModuleToggle(self, name, ...)
-            ---@type RaiderIOSettingsModuleToggleWidget
-            local frame = self:CreateWidget("Frame")
-            frame.isModuleToggle = true
-            frame.text:SetTextColor(1, 1, 1)
-            frame.text:SetText(name)
-            ---@type string[]
-            local addonNames = {...}
-            for i = #addonNames, 1, -1 do
-                local addonName = addonNames[i]
-                frame["addon" .. i] = addonName
-                local check = "checkButton" .. (i > 1 and i or "")
-                check = frame[check]
-                if check then
-                    check:SetShown(addonName)
-                end
-            end
-            self.modules[#self.modules + 1] = frame
             return frame
         end
 
@@ -6629,15 +5770,7 @@ do
 
             configOptions:CreatePadding()
             configOptions:CreateHeadline(L.RAIDERIO_CLIENT_CUSTOMIZATION)
-            configOptions:CreateOptionToggle(L.ENABLE_RAIDERIO_CLIENT_ENHANCEMENTS, L.ENABLE_RAIDERIO_CLIENT_ENHANCEMENTS_DESC, "enableClientEnhancements", { needReload = true })
             configOptions:CreateOptionToggle(L.SHOW_CLIENT_GUILD_BEST, L.SHOW_CLIENT_GUILD_BEST_DESC, "showClientGuildBest")
-
-            configOptions:CreatePadding()
-            configOptions:CreateHeadline(L.DB_MODULES)
-            local modulesHeader = configOptions:CreateModuleToggle(L.MODULE_AMERICAS, "RaiderIO_DB_US_M", "RaiderIO_DB_US_R", "RaiderIO_DB_US_F")
-            configOptions:CreateModuleToggle(L.MODULE_EUROPE, "RaiderIO_DB_EU_M", "RaiderIO_DB_EU_R", "RaiderIO_DB_EU_F")
-            configOptions:CreateModuleToggle(L.MODULE_KOREA, "RaiderIO_DB_KR_M", "RaiderIO_DB_KR_R", "RaiderIO_DB_KR_F")
-            configOptions:CreateModuleToggle(L.MODULE_TAIWAN, "RaiderIO_DB_TW_M", "RaiderIO_DB_TW_R", "RaiderIO_DB_TW_F")
 
             -- add save button and cancel buttons
             local buttons = configOptions:CreateWidget("Frame", 4, configButtonFrame)
@@ -6680,25 +5813,6 @@ do
             end
             configFrame:SetWidth(160 + maxWidth)
             configParentFrame:SetWidth(160 + maxWidth)
-
-            -- add type indicator headers over the database modules
-            for _, column in ipairs(databaseModuleColumns) do
-                local check = modulesHeader[column.check]
-                local addon = modulesHeader[column.addon]
-                local icon = format("|T%s:0:0:0:0:16:16:1:15:1:15|t", column.icon)
-                local headline = configOptions:CreateHeadline(icon)
-                headline:ClearAllPoints()
-                headline:SetPoint("BOTTOM", check, "TOP", 2, -5)
-                headline:SetSize(32, 32)
-                headline:SetShown(addon)
-                if column.text then
-                    headline.tooltip = column.text
-                    headline.help.tooltip = column.text
-                    headline.help:SetAllPoints(headline.text)
-                    headline.help:SetAlpha(0)
-                    headline.help:Show()
-                end
-            end
         end
 
         return configParentFrame
