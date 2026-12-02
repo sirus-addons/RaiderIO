@@ -624,7 +624,6 @@ do
         enableLFGTooltips = true,
         enableFriendsTooltips = true,
         enableWhoTooltips = true,
-        enableWhoMessages = true,
         enableGuildTooltips = true,
         enableKeystoneTooltips = true,
         mplusHeadlineMode = 1,
@@ -822,33 +821,6 @@ do
             return true, true, true
         end
         return false, true, currentOwner == owner
-    end
-
-    ---@param text string @The format string like "Greetings %s! How are you?"
-    ---@return string|nil @Returns a pattern like "Greetings (.-)%! How are you%?"
-    function util:FormatToPattern(text)
-        if type(text) ~= "string" then
-            return
-        end
-        local order
-        for index in text:gmatch("%%(%d+)%$") do
-            order = order or {}
-            order[#order + 1] = tonumber(index)
-        end
-        text = text:gsub("%%%d+%$", "%%")
-        text = text:gsub("%%", "%%%%")
-        text = text:gsub("%.", "%%%.")
-        text = text:gsub("%?", "%%%?")
-        text = text:gsub("%+", "%%%+")
-        text = text:gsub("%-", "%%%-")
-        text = text:gsub("%(", "%%%(")
-        text = text:gsub("%)", "%%%)")
-        text = text:gsub("%[", "%%%[")
-        text = text:gsub("%]", "%%%]")
-        text = text:gsub("%%%%s", "(.-)")
-        text = text:gsub("%%%%d", "(%%d+)")
-        text = text:gsub("%%%%%%[%d%.%,]+f", "([%%d%%.%%,]+)")
-        return text, order
     end
 
     ---@param ts? number @A time() number
@@ -2959,95 +2931,6 @@ do
 
 end
 
--- whochatframe.lua
--- dependencies: module, config, util, provider
-do
-
-    ---@class WhoChatFrameModule : Module
-    local chatframe = ns:NewModule("WhoChatFrame") ---@type WhoChatFrameModule
-    local config = ns:GetModule("Config") ---@type ConfigModule
-    local util = ns:GetModule("Util") ---@type UtilModule
-    local provider = ns:GetModule("Provider") ---@type ProviderModule
-
-    local RAIDERIO_MP_SCORE = L.RAIDERIO_MP_SCORE:gsub("%.", "|cffffffff|r.") -- TODO: make it part of the locale file like L.RAIDERIO_MP_SCORE_WHOCHAT
-
-    local FORMAT_GUILD, FORMAT_GUILD_ORDER = util:FormatToPattern(WHO_LIST_GUILD_FORMAT)
-    local FORMAT, FORMAT_ORDER = util:FormatToPattern(WHO_LIST_FORMAT)
-    FORMAT_GUILD = "^" .. FORMAT_GUILD .. "$"
-    FORMAT = "^" .. FORMAT .. "$"
-
-    local function MatchFormat(text, pattern, order)
-        if not order then
-            return text:match(pattern)
-        end
-        local captures = { text:match(pattern) }
-        local args = {}
-        for i = 1, #order do
-            args[order[i]] = captures[i]
-        end
-        return unpack(args, 1, #order)
-    end
-
-    local function GetWhoMythicRating(name)
-        for i = 1, GetNumWhoResults() do
-            local whoName, _, _, _, _, _, _, _, mythicRating = GetWhoInfo(i)
-            if whoName == name then
-                return mythicRating
-            end
-        end
-    end
-
-    ---@param profile DataProviderCharacterProfile
-    local function GetScore(profile)
-        local keystoneProfile = profile.mythicKeystoneProfile
-        if not keystoneProfile then
-            return
-        end
-        local currentScore = keystoneProfile.mplusCurrent.score
-        if currentScore > 0 then
-            return RAIDERIO_MP_SCORE .. ": " .. currentScore
-        end
-    end
-
-    local function EventFilter(self, event, text, ...)
-        if event ~= "CHAT_MSG_SYSTEM" or not config:Get("enableWhoMessages") then
-            return false
-        end
-        local nameLink, name, level, race, class, guild, zone = MatchFormat(text, FORMAT_GUILD, FORMAT_GUILD_ORDER)
-        if not zone then
-            guild = nil
-            nameLink, name, level, race, class, zone = MatchFormat(text, FORMAT, FORMAT_ORDER)
-        end
-        if not nameLink or not level or not util:IsMaxLevel(tonumber(level)) then ---@diagnostic disable-line: param-type-mismatch
-            return false
-        end
-        local name, realm = util:GetNameRealm(nameLink)
-        local mythicRating = GetWhoMythicRating(nameLink)
-        if mythicRating and mythicRating > 0 then
-            provider:OverrideProfile(name, realm, mythicRating)
-        end
-        local profile = provider:GetProfile(name, realm)
-        if not profile or not profile.mythicKeystoneProfile then
-            return false
-        end
-        local score = GetScore(profile)
-        if not score then
-            return false
-        end
-        return false, text .. " - " .. score, ...
-    end
-
-    function chatframe:CanLoad()
-        return config:IsEnabled()
-    end
-
-    function chatframe:OnLoad()
-        self:Enable()
-        ChatFrame_AddMessageEventFilter("CHAT_MSG_SYSTEM", EventFilter)
-    end
-
-end
-
 -- profile.lua
 -- dependencies: module, callback, config, render
 do
@@ -4118,7 +4001,6 @@ do
             configOptions:CreateOptionToggle(L.SHOW_IN_FRIENDS, L.SHOW_IN_FRIENDS_DESC, "enableFriendsTooltips")
             configOptions:CreateOptionToggle(L.SHOW_ON_GUILD_ROSTER, L.SHOW_ON_GUILD_ROSTER_DESC, "enableGuildTooltips")
             configOptions:CreateOptionToggle(L.SHOW_IN_WHO_UI, L.SHOW_IN_WHO_UI_DESC, "enableWhoTooltips")
-            configOptions:CreateOptionToggle(L.SHOW_IN_SLASH_WHO_RESULTS, L.SHOW_IN_SLASH_WHO_RESULTS_DESC, "enableWhoMessages")
 
             -- add save button and cancel buttons
             local buttons = configOptions:CreateWidget("Frame", 4, configButtonFrame)
