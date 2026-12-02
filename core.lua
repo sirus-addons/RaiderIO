@@ -3853,8 +3853,9 @@ do
             local widget = CreateFrame(widgetType, nil, parentFrame or configFrame, BackdropTemplateMixin and "BackdropTemplate")
 
             if self.lastWidget then
-                widget:SetPoint("TOPLEFT", self.lastWidget, "BOTTOMLEFT", 0, -24)
-                widget:SetPoint("BOTTOMRIGHT", self.lastWidget, "BOTTOMRIGHT", 0, -4)
+                widget:SetPoint("TOPLEFT", self.lastWidget, "BOTTOMLEFT", 0, -4)
+                widget:SetPoint("TOPRIGHT", self.lastWidget, "BOTTOMRIGHT", 0, -4)
+                widget:SetHeight(20)
             else
                 widget:SetPoint("TOPLEFT", parentFrame or configFrame, "TOPLEFT", 16, 0)
                 widget:SetPoint("BOTTOMRIGHT", parentFrame or configFrame, "TOPRIGHT", -40, -16)
@@ -3913,10 +3914,7 @@ do
         function configOptions.CreatePadding(self)
             ---@type RaiderIOSettingsBaseWidget
             local frame = self:CreateWidget("Frame")
-            local _, lastWidget = frame:GetPoint(1)
-            frame:ClearAllPoints()
-            frame:SetPoint("TOPLEFT", lastWidget, "BOTTOMLEFT", 0, -14)
-            frame:SetPoint("BOTTOMRIGHT", lastWidget, "BOTTOMRIGHT", 0, -4)
+            frame:SetHeight(10)
             frame.bg:Hide()
             return frame
         end
@@ -4078,20 +4076,9 @@ do
             configOptions:CreatePadding()
             configOptions:CreateHeadline(L.CONFIG_WHERE_TO_SHOW_TOOLTIPS)
             configOptions:CreateOptionToggle(L.SHOW_ON_PLAYER_UNITS, L.SHOW_ON_PLAYER_UNITS_DESC, "enableUnitTooltips")
-            configOptions:CreateOptionToggle(L.SHOW_IN_LFD, L.SHOW_IN_LFD_DESC, "enableLFGTooltips")
             configOptions:CreateOptionToggle(L.SHOW_IN_FRIENDS, L.SHOW_IN_FRIENDS_DESC, "enableFriendsTooltips")
             configOptions:CreateOptionToggle(L.SHOW_ON_GUILD_ROSTER, L.SHOW_ON_GUILD_ROSTER_DESC, "enableGuildTooltips")
-            configOptions:CreateOptionToggle(L.SHOW_IN_WHO_UI, L.SHOW_IN_WHO_UI_DESC, "enableWhoTooltips")
             configOptions:CreateOptionToggle(L.SHOW_IN_SLASH_WHO_RESULTS, L.SHOW_IN_SLASH_WHO_RESULTS_DESC, "enableWhoMessages")
-
-            configOptions:CreatePadding()
-            configOptions:CreateHeadline(L.TOOLTIP_PROFILE)
-            configOptions:CreateOptionToggle(L.SHOW_RAIDERIO_PROFILE, L.SHOW_RAIDERIO_PROFILE_DESC, "showRaiderIOProfile")
-            configOptions:CreateOptionToggle(L.HIDE_OWN_PROFILE, L.HIDE_OWN_PROFILE_DESC, "hidePersonalRaiderIOProfile")
-            configOptions:CreateOptionToggle(L.SHOW_LEADER_PROFILE, L.SHOW_LEADER_PROFILE_DESC, "enableProfileModifier")
-            configOptions:CreateOptionToggle(L.INVERSE_PROFILE_MODIFIER, L.INVERSE_PROFILE_MODIFIER_DESC, "inverseProfileModifier")
-            configOptions:CreateOptionToggle(L.ENABLE_AUTO_FRAME_POSITION, L.ENABLE_AUTO_FRAME_POSITION_DESC, "positionProfileAuto")
-            configOptions:CreateOptionToggle(L.ENABLE_LOCK_PROFILE_FRAME, L.ENABLE_LOCK_PROFILE_FRAME_DESC, "lockProfile")
 
             -- add save button and cancel buttons
             local buttons = configOptions:CreateWidget("Frame", 4, configButtonFrame)
@@ -4118,10 +4105,10 @@ do
             local children = {configFrame:GetChildren()}
             local height = 0
             for i = 1, #children do
-                height = height + children[i]:GetHeight() + 3.5
+                height = height + children[i]:GetHeight() + 4
             end
 
-            configSliderFrame:SetMinMaxValues(1, max(1, height - 440))
+            configSliderFrame:SetMinMaxValues(1, max(1, height - configScrollFrame:GetHeight()))
             configFrame:SetHeight(height)
 
             -- adjust frame width dynamically (add padding based on the largest option label string)
