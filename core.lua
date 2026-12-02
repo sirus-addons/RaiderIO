@@ -2845,13 +2845,9 @@ do
             return
         end
         local button = self.button
-        local fullName, faction, level
+        local fullName, level
         if button.buttonType == FRIENDS_BUTTON_TYPE_WOW then
-            local friendInfo = C_FriendList.GetFriendInfoByIndex(button.id)
-            if friendInfo then
-                fullName, level = friendInfo.name, friendInfo.level
-                faction = ns.PLAYER_FACTION
-            end
+            fullName, level = GetFriendInfo(button.id)
         end
         if not fullName or not util:IsMaxLevel(level) then ---@diagnostic disable-line: param-type-mismatch
             return
