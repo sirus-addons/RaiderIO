@@ -2086,15 +2086,12 @@ do
     end
 
     local function GetSeasonLabel(label, seasonId)
-        if not seasonId then
-            seasonId = ns.CURRENT_SEASON
-        end
-        return format(label, L["SEASON_LABEL_" .. (1 + seasonId)] or "")
+        return format(label, format(L.SEASON_LABEL, seasonId or ns.CURRENT_SEASON))
     end
 
     ---@param data DataProviderMythicKeystoneScore
-    local function GetScoreText(data, isApproximated)
-        local score = (isApproximated and "±" or "") .. data.score
+    local function GetScoreText(data)
+        local score = data.score
         if not config:Get("showRoleIcons") then
             return score
         end
@@ -2310,11 +2307,11 @@ do
                             tooltip:AddLine(" ")
                         end
                     end
-                    local headlineMode = config:Get("mplusHeadlineMode")
+                    local headlineMode = isUnitTooltip and ns.HEADLINE_MODE.CURRENT_SEASON or config:Get("mplusHeadlineMode")
                     if showHeader then
                         if headlineMode == ns.HEADLINE_MODE.BEST_SEASON then
                             if ns.PREVIOUS_SEASON_SCORE_RELEVANCE_THRESHOLD * keystoneProfile.mplusPrevious.score > keystoneProfile.mplusCurrent.score then
-                                tooltip:AddDoubleLine(GetSeasonLabel(L.RAIDERIO_MP_BEST_SCORE, keystoneProfile.mplusPrevious.season), GetScoreText(keystoneProfile.mplusPrevious, true), 1, 0.85, 0, util:GetScoreColor(keystoneProfile.mplusPrevious.score, true))
+                                tooltip:AddDoubleLine(GetSeasonLabel(L.RAIDERIO_MP_BEST_SCORE, keystoneProfile.mplusPrevious.season), GetScoreText(keystoneProfile.mplusPrevious), 1, 0.85, 0, util:GetScoreColor(keystoneProfile.mplusPrevious.score, true))
                                 if keystoneProfile.mplusCurrent.score > 0 then
                                     tooltip:AddDoubleLine(GetSeasonLabel(L.CURRENT_SCORE), GetScoreText(keystoneProfile.mplusCurrent), 1, 1, 1, util:GetScoreColor(keystoneProfile.mplusCurrent.score))
                                 end
@@ -2330,16 +2327,30 @@ do
                                 tooltip:AddDoubleLine(GetSeasonLabel(L.CURRENT_SCORE), GetScoreText(keystoneProfile.mplusCurrent), r, g, b, util:GetScoreColor(keystoneProfile.mplusCurrent.score))
                             end
                             if ns.PREVIOUS_SEASON_SCORE_RELEVANCE_THRESHOLD * keystoneProfile.mplusPrevious.score > keystoneProfile.mplusCurrent.score then
-                                tooltip:AddDoubleLine(GetSeasonLabel(L.PREVIOUS_SCORE, keystoneProfile.mplusPrevious.season), GetScoreText(keystoneProfile.mplusPrevious, true), r, g, b, util:GetScoreColor(keystoneProfile.mplusPrevious.score, true))
+                                tooltip:AddDoubleLine(GetSeasonLabel(L.PREVIOUS_SCORE, keystoneProfile.mplusPrevious.season), GetScoreText(keystoneProfile.mplusPrevious), r, g, b, util:GetScoreColor(keystoneProfile.mplusPrevious.score, true))
                             end
                         else -- if headlineMode == ns.HEADLINE_MODE.CURRENT_SEASON then
-                            tooltip:AddDoubleLine(GetSeasonLabel(L.RAIDERIO_MP_SCORE), GetScoreText(keystoneProfile.mplusCurrent), 1, 0.85, 0, util:GetScoreColor(keystoneProfile.mplusCurrent.score))
-                            if ns.PREVIOUS_SEASON_SCORE_RELEVANCE_THRESHOLD * keystoneProfile.mplusPrevious.score > keystoneProfile.mplusCurrent.score then
-                                tooltip:AddDoubleLine(GetSeasonLabel(L.PREVIOUS_SCORE, keystoneProfile.mplusPrevious.season), GetScoreText(keystoneProfile.mplusPrevious, true), 1, 1, 1, util:GetScoreColor(keystoneProfile.mplusPrevious.score, true))
+                            if keystoneProfile.mplusCurrent.score > 0 or keystoneProfile.mplusPrevious.score == 0 then
+                                tooltip:AddDoubleLine(GetSeasonLabel(L.RAIDERIO_MP_SCORE), GetScoreText(keystoneProfile.mplusCurrent), 1, 0.85, 0, util:GetScoreColor(keystoneProfile.mplusCurrent.score))
+                            end
+                            if keystoneProfile.mplusPrevious.score > 0 then
+                                tooltip:AddDoubleLine(GetSeasonLabel(L.PREVIOUS_SCORE, keystoneProfile.mplusPrevious.season), GetScoreText(keystoneProfile.mplusPrevious), 1, 1, 1, util:GetScoreColor(keystoneProfile.mplusPrevious.score, true))
                             end
                         end
                     end
-                    do
+                    if keystoneProfile.numRuns and keystoneProfile.numRuns > 0 then
+                        tooltip:AddDoubleLine(L.SEASON_RUNS, keystoneProfile.numRuns, 1, 1, 1, 1, 1, 1)
+                    end
+                    if isUnitTooltip then
+                        local _, weeklyAffixInternal = util:GetWeeklyAffix()
+                        local lines = GetSortedDungeonsTooltipText(keystoneProfile.sortedDungeons, weeklyAffixInternal)
+                        for i = 1, #keystoneProfile.sortedDungeons do
+                            local sortedDungeon = keystoneProfile.sortedDungeons[i]
+                            if sortedDungeon.level > 0 then
+                                tooltip:AddDoubleLine(sortedDungeon.dungeon.shortNameLocale, lines[i], 1, 1, 1)
+                            end
+                        end
+                    else
                         AppendBestRunToTooltip(tooltip, keystoneProfile, state)
                     end
                     for i = 1, #keystoneProfile.sortedMilestones do
@@ -2773,7 +2784,17 @@ do
         if util:IsUnitMaxLevel(unit) then
             local name, realm = util:GetNameRealm(unit)
             if UnitIsUnit(unit, "player") then
-                provider:OverrideProfile(name, realm, C_ChallengeMode.GetOverallDungeonScore(), GetPlayerKeystoneRuns())
+                local score, numRuns = C_ChallengeMode.GetOverallDungeonScore()
+                local profile = provider:OverrideProfile(name, realm, score, GetPlayerKeystoneRuns())
+                if profile then
+                    local keystoneProfile = profile.mythicKeystoneProfile
+                    local previousScore, previousSeason = C_MythicPlus.GetSeasonBestMythicRating()
+                    keystoneProfile.numRuns = numRuns
+                    if previousScore > 0 then
+                        keystoneProfile.mplusPrevious.score, keystoneProfile.mplusPrevious.season = previousScore, previousSeason
+                        keystoneProfile.hasRenderableData = true
+                    end
+                end
             else
                 local runs = GetUnitKeystoneRuns(name)
                 local _, unitRealm = UnitName(unit)
