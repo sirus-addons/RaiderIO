@@ -3,75 +3,66 @@ local _, ns = ...
 -- Dungeon listing sorted by id
 ns.dungeons = {
     [1] = {
-        ["id"] = 6951, -- id
-        ["keystone_instance"] = 169, -- map_challenge_mode_id
-        ["instance_map_id"] = 1195, -- wow_instance_id
-        ["lfd_activity_ids"] = { 22, 30, 180, 402 }, -- https://wow.tools/dbc/?dbc=groupfinderactivity
-        ["timers"] = { 1080, 1440, 1800 }, -- keystone_timer_seconds * 0.6 , keystone_timer_seconds * 0.8, keystone_timer_seconds
-        ["name"] = "Iron Docks",
-        ["shortName"] = "ID",
+        ["id"] = 4,
+        ["keystone_instance"] = 4,
+        ["instance_map_id"] = 574,
+        ["lfd_activity_ids"] = { 1321 },
+        ["timers"] = { 1344, 1680, 2100 },
+        ["name"] = "Utgarde Keep",
+        ["shortName"] = "UK",
     },
     [2] = {
-        ["id"] = 6984, -- id
-        ["keystone_instance"] = 166, -- map_challenge_mode_id
-        ["instance_map_id"] = 1208, -- wow_instance_id
-        ["lfd_activity_ids"] = { 25, 33, 183, 405 }, -- https://wow.tools/dbc/?dbc=groupfinderactivity
-        ["timers"] = { 1080, 1440, 1800 }, -- keystone_timer_seconds * 0.6 , keystone_timer_seconds * 0.8, keystone_timer_seconds
-        ["name"] = "Grimrail Depot",
-        ["shortName"] = "GD",
+        ["id"] = 6,
+        ["keystone_instance"] = 6,
+        ["instance_map_id"] = 547,
+        ["lfd_activity_ids"] = { 1328 },
+        ["timers"] = { 1728, 2160, 2700 },
+        ["name"] = "The Slave Pens",
+        ["shortName"] = "SP",
     },
     [3] = {
-        ["id"] = 800001, -- id
-        ["keystone_instance"] = 369, -- map_challenge_mode_id
-        ["instance_map_id"] = 2097, -- wow_instance_id
-        ["lfd_activity_ids"] = { 679, 682 }, -- https://wow.tools/dbc/?dbc=groupfinderactivity
-        ["timers"] = { 1368, 1824, 2280 }, -- keystone_timer_seconds * 0.6 , keystone_timer_seconds * 0.8, keystone_timer_seconds
-        ["name"] = "Mechagon Junkyard",
-        ["shortName"] = "YARD",
+        ["id"] = 8,
+        ["keystone_instance"] = 8,
+        ["instance_map_id"] = 600,
+        ["lfd_activity_ids"] = { 1323 },
+        ["timers"] = { 1344, 1680, 2100 },
+        ["name"] = "Drak'Tharon Keep",
+        ["shortName"] = "DTK",
     },
     [4] = {
-        ["id"] = 800002, -- id
-        ["keystone_instance"] = 370, -- map_challenge_mode_id
-        ["instance_map_id"] = 2097, -- wow_instance_id
-        ["lfd_activity_ids"] = { 683, 684 }, -- https://wow.tools/dbc/?dbc=groupfinderactivity
-        ["timers"] = { 1152, 1536, 1920 }, -- keystone_timer_seconds * 0.6 , keystone_timer_seconds * 0.8, keystone_timer_seconds
-        ["name"] = "Mechagon Workshop",
-        ["shortName"] = "WORK",
+        ["id"] = 9,
+        ["keystone_instance"] = 9,
+        ["instance_map_id"] = 602,
+        ["lfd_activity_ids"] = { 1324 },
+        ["timers"] = { 1728, 2160, 2700 },
+        ["name"] = "Halls of Lightning",
+        ["shortName"] = "HOL",
     },
     [5] = {
-        ["id"] = 999998, -- id
-        ["keystone_instance"] = 227, -- map_challenge_mode_id
-        ["instance_map_id"] = 1651, -- wow_instance_id
-        ["lfd_activity_ids"] = { 470, 471 }, -- https://wow.tools/dbc/?dbc=groupfinderactivity
-        ["timers"] = { 1512, 2016, 2520 }, -- keystone_timer_seconds * 0.6 , keystone_timer_seconds * 0.8, keystone_timer_seconds
-        ["name"] = "Return to Karazhan: Lower",
-        ["shortName"] = "LOWR",
+        ["id"] = 10,
+        ["keystone_instance"] = 10,
+        ["instance_map_id"] = 542,
+        ["lfd_activity_ids"] = { 1327 },
+        ["timers"] = { 1728, 2160, 2700 },
+        ["name"] = "The Blood Furnace",
+        ["shortName"] = "BF",
     },
     [6] = {
-        ["id"] = 999999, -- id
-        ["keystone_instance"] = 234, -- map_challenge_mode_id
-        ["instance_map_id"] = 1651, -- wow_instance_id
-        ["lfd_activity_ids"] = { 472, 473 }, -- https://wow.tools/dbc/?dbc=groupfinderactivity
-        ["timers"] = { 1260, 1680, 2100 }, -- keystone_timer_seconds * 0.6 , keystone_timer_seconds * 0.8, keystone_timer_seconds
-        ["name"] = "Return to Karazhan: Upper",
-        ["shortName"] = "UPPR",
+        ["id"] = 11,
+        ["keystone_instance"] = 11,
+        ["instance_map_id"] = 557,
+        ["lfd_activity_ids"] = { 1326 },
+        ["timers"] = { 1728, 2160, 2700 },
+        ["name"] = "Mana-Tombs",
+        ["shortName"] = "MT",
     },
     [7] = {
-        ["id"] = 1000000,
-        ["keystone_instance"] = 391,
-        ["instance_map_id"] = 2441,
-        ["lfd_activity_ids"] = { 1016, 1018 },
-        ["timers"] = { 1404, 1872, 2340 },
-        ["name"] = "Tazavesh: Streets of Wonder",
-        ["shortName"] = "STRT",
-    },
-    [8] = {
-        ["id"] = 1000001,
-        ["keystone_instance"] = 392,
-        ["instance_map_id"] = 2441,
-        ["lfd_activity_ids"] = { 1017, 1019 },
-        ["timers"] = { 1080, 1440, 1800 },
-        ["name"] = "Tazavesh: So'leah's Gambit",
-        ["shortName"] = "GMBT",
+        ["id"] = 13,
+        ["keystone_instance"] = 13,
+        ["instance_map_id"] = 558,
+        ["lfd_activity_ids"] = { 1325 },
+        ["timers"] = { 1344, 1680, 2100 },
+        ["name"] = "Auchenai Crypts",
+        ["shortName"] = "AC",
     }
 }

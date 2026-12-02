@@ -59,7 +59,7 @@ do
 
     -- threshold for comparing current character's previous season score to current score
     -- meaning: once current score exceeds this fraction of previous season, then show current season
-    local PREVIOUS_SEASON_NUM_DUNGEONS = 10
+    local PREVIOUS_SEASON_NUM_DUNGEONS = 7
     ns.PREVIOUS_SEASON_SCORE_RELEVANCE_THRESHOLD = min((#(ns.DUNGEONS or ns.dungeons) / PREVIOUS_SEASON_NUM_DUNGEONS) * 0.9, 0.9)
 
     ---Use `ns.CUSTOM_ICONS.FILENAME.KEY` to get the raw icon table.
