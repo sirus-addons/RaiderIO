@@ -533,6 +533,19 @@ do
         handler:RegisterUnitEvent(event, ...)
     end
 
+    ---@param callbackFunc function
+    function callback:RegisterCustomEvent(callbackFunc, ...)
+        assert(type(callbackFunc) == "function", "Raider.IO Callback expects RegisterCustomEvent(callback[, ...events])")
+        local events = {...}
+        for _, event in ipairs(events) do
+            if not callbacks[event] then
+                callbacks[event] = {}
+            end
+            table.insert(callbacks[event], callbackFunc)
+            handler:RegisterCustomEvent(event)
+        end
+    end
+
     function callback:UnregisterEvent(callbackFunc, ...)
         assert(type(callbackFunc) == "function", "Raider.IO Callback expects UnregisterEvent(callback, ...events)")
         local events = {...}
@@ -2650,6 +2663,101 @@ do
     local util = ns:GetModule("Util") ---@type UtilModule
     local provider = ns:GetModule("Provider") ---@type ProviderModule
     local render = ns:GetModule("Render") ---@type RenderModule
+    local callback = ns:GetModule("Callback") ---@type CallbackModule
+
+    local DUNGEONS = ns:GetDungeonData()
+    local PLAYER_STAT_CACHE_TIME = 300
+
+    local playerStatRequests = {} ---@type table<string, number>
+    local playerStatGUID
+    local playerStatSent
+
+    local function CreateKeystoneRun(mapID, level, durationSec, mapScore, finishedSuccess)
+        local affixInfo = { level = level, score = mapScore, overTime = not finishedSuccess, durationSec = durationSec }
+        return {
+            challengeModeID = mapID,
+            bestRunLevel = level,
+            bestRunDurationMS = durationSec * 1000,
+            finishedSuccess = finishedSuccess,
+            mapScore = mapScore,
+            fortified = affixInfo,
+            tyrannical = affixInfo,
+        }
+    end
+
+    local function GetPlayerKeystoneRuns()
+        local runs = {}
+        for _, dungeon in ipairs(DUNGEONS) do
+            local intimeInfo, overtimeInfo = C_MythicPlus.GetSeasonBestForMap(dungeon.keystone_instance)
+            local bestInfo = intimeInfo
+            if overtimeInfo and (not bestInfo or overtimeInfo.dungeonScore > bestInfo.dungeonScore) then
+                bestInfo = overtimeInfo
+            end
+            if bestInfo then
+                runs[#runs + 1] = CreateKeystoneRun(dungeon.keystone_instance, bestInfo.level, bestInfo.durationSec, bestInfo.dungeonScore, bestInfo == intimeInfo)
+            end
+        end
+        return runs
+    end
+
+    local function GetUnitKeystoneRuns(name)
+        local runs = {}
+        for _, dungeon in ipairs(DUNGEONS) do
+            local statInfo = C_MythicPlus.GetPlayerStatsForMap(name, dungeon.keystone_instance)
+            if statInfo and statInfo.level > 0 then
+                runs[#runs + 1] = CreateKeystoneRun(dungeon.keystone_instance, statInfo.level, statInfo.durationSec, statInfo.dungeonScore, statInfo.durationSec <= dungeon.timers[3])
+            end
+        end
+        return runs
+    end
+
+    local function RequestUnitKeystoneRuns(unit, name)
+        if ChallengesInspectFrame and ChallengesInspectFrame:IsShown() then
+            return
+        end
+        local lastRequest = playerStatRequests[name]
+        local now = GetTime()
+        if lastRequest and now - lastRequest < PLAYER_STAT_CACHE_TIME then
+            return
+        end
+        playerStatRequests[name] = now
+        playerStatGUID, playerStatSent = nil, nil
+        local requested = C_MythicPlus.RequestPlayerStat(name)
+        if requested == false then
+            playerStatRequests[name] = lastRequest
+        end
+        if requested ~= nil then
+            playerStatGUID, playerStatSent = UnitGUID(unit), requested
+        end
+    end
+
+    local function GetTooltipUnit(guid)
+        if not guid or not GameTooltip:IsShown() then
+            return
+        end
+        local _, unit = GameTooltip:GetUnit()
+        if unit and UnitGUID(unit) == guid then
+            return unit
+        end
+    end
+
+    local function OnInspectItemLevelUpdate(_, guid)
+        local unit = GetTooltipUnit(guid)
+        if unit and util:IsUnitMaxLevel(unit) and (C_Inspect.GetMythicRating(unit) or 0) > 0 then
+            GameTooltip:SetUnit(unit)
+        end
+    end
+
+    local function OnPlayerStatUpdate()
+        local unit, sent = GetTooltipUnit(playerStatGUID), playerStatSent
+        playerStatGUID, playerStatSent = nil, nil
+        if sent and ChallengesInspectFrame and ChallengesInspectFrame:IsShown() and ChallengesInspectFrame.playerName then
+            C_MythicPlus.RequestPlayerStat(ChallengesInspectFrame.playerName)
+        end
+        if unit then
+            GameTooltip:SetUnit(unit)
+        end
+    end
 
     local function OnTooltipSetUnit(self)
         if not tooltip:IsEnabled() or not config:Get("enableUnitTooltips") then
@@ -2663,10 +2771,16 @@ do
             return
         end
         if util:IsUnitMaxLevel(unit) then
-            local bioSummary = C_PlayerInfo.GetPlayerMythicPlusRatingSummary(unit)
-            if bioSummary and bioSummary.currentSeasonScore then
-                local name, realm = util:GetNameRealm(unit)
-                provider:OverrideProfile(name, realm, bioSummary.currentSeasonScore, bioSummary.runs)
+            local name, realm = util:GetNameRealm(unit)
+            if UnitIsUnit(unit, "player") then
+                provider:OverrideProfile(name, realm, C_ChallengeMode.GetOverallDungeonScore(), GetPlayerKeystoneRuns())
+            else
+                local runs = GetUnitKeystoneRuns(name)
+                local _, unitRealm = UnitName(unit)
+                if not runs[1] and (not unitRealm or unitRealm == "") then
+                    RequestUnitKeystoneRuns(unit, name)
+                end
+                provider:OverrideProfile(name, realm, C_Inspect.GetMythicRating(unit), runs)
             end
             render:ShowProfile(self, unit)
         end
@@ -2689,6 +2803,8 @@ do
         GameTooltip:HookScript("OnTooltipSetUnit", OnTooltipSetUnit)
         GameTooltip:HookScript("OnTooltipCleared", OnTooltipCleared)
         GameTooltip:HookScript("OnHide", OnHide)
+        callback:RegisterCustomEvent(OnInspectItemLevelUpdate, "INSPECT_ITEM_LEVEL_UPDATE")
+        callback:RegisterCustomEvent(OnPlayerStatUpdate, "MYTHIC_PLUS_PLAYER_STAT_UPDATE")
     end
 
 end
