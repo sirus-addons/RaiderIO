@@ -1384,7 +1384,7 @@ do
     ---@param a SortedDungeon
     ---@param b SortedDungeon
     local function SortDungeons(a, b)
-        return strcmputf8i(a.sortOrder, b.sortOrder) < 0
+        return a.sortOrder < b.sortOrder
     end
 
     ---@param results DataProviderMythicKeystoneProfile
