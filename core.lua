@@ -1819,7 +1819,7 @@ do
         end
         if not loadingAgainSoon and numLoaded > 0 and numPending > 0 then
             loadingAgainSoon = true
-            C_Timer.After(1, function()
+            C_Timer.NewTimer(1, function()
                 loadingAgainSoon = false
                 LoadModules()
             end)
@@ -2429,7 +2429,7 @@ do
             return false
         end
         -- QuickJoinButtonMixin.OnEnter > .entry.ApplyToTooltip(GameTooltip) > LFGListUtil_SetSearchEntryTooltip > C_LFGList.GetPlaystyleString
-        if onEnter == _G.QuickJoinButtonMixin.OnEnter or (frame.entry and parent == _G.QuickJoinScrollFrameScrollChild) then
+        if (_G.QuickJoinButtonMixin and onEnter == _G.QuickJoinButtonMixin.OnEnter) or (frame.entry and parent == _G.QuickJoinScrollFrameScrollChild) then
             return false
         end
         return true
@@ -3095,7 +3095,7 @@ do
         frame.Indicator:SetTexture(0.3, 0.3, 0.3)
         frame.Icon = frame:CreateTexture(nil, "ARTWORK")
         frame.Icon:SetAllPoints()
-        frame.Icon:SetTexture(386863)
+        frame.Icon:SetTexture("Interface\\Cursor\\UI-Cursor-Move")
         frame:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:SetText(L.PROFILE_TOOLTIP_ANCHOR_TOOLTIP, 1, 1, 1)
