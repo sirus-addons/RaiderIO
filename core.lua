@@ -830,6 +830,12 @@ do
         if type(text) ~= "string" then
             return
         end
+        local order
+        for index in text:gmatch("%%(%d+)%$") do
+            order = order or {}
+            order[#order + 1] = tonumber(index)
+        end
+        text = text:gsub("%%%d+%$", "%%")
         text = text:gsub("%%", "%%%%")
         text = text:gsub("%.", "%%%.")
         text = text:gsub("%?", "%%%?")
@@ -842,7 +848,7 @@ do
         text = text:gsub("%%%%s", "(.-)")
         text = text:gsub("%%%%d", "(%%d+)")
         text = text:gsub("%%%%%%[%d%.%,]+f", "([%%d%%.%%,]+)")
-        return text
+        return text, order
     end
 
     ---@param ts? number @A time() number
@@ -2884,25 +2890,32 @@ do
 end
 
 -- whotooltip.lua
--- dependencies: module, config, util, render
+-- dependencies: module, config, util, provider, render
 do
 
     ---@class WhoTooltipModule : Module
     local tooltip = ns:NewModule("WhoTooltip") ---@type WhoTooltipModule
     local config = ns:GetModule("Config") ---@type ConfigModule
     local util = ns:GetModule("Util") ---@type UtilModule
+    local provider = ns:GetModule("Provider") ---@type ProviderModule
     local render = ns:GetModule("Render") ---@type RenderModule
 
+    local buttons = {}
+
     local function OnEnter(self)
-        if not self.index or not config:Get("enableWhoTooltips") then
+        if not self.whoIndex or not config:Get("enableWhoTooltips") then
             return
         end
-        local info = C_FriendList.GetWhoInfo(self.index)
-        if not info or not info.fullName or not util:IsMaxLevel(info.level) then
+        local fullName, _, level, _, _, _, _, _, mythicRating = GetWhoInfo(self.whoIndex)
+        if not fullName or fullName == "" or not util:IsMaxLevel(level) then
             return
+        end
+        if mythicRating and mythicRating > 0 then
+            local name, realm = util:GetNameRealm(fullName)
+            provider:OverrideProfile(name, realm, mythicRating)
         end
         local ownerSet, ownerExisted, ownerSetSame = util:SetOwnerSafely(GameTooltip, self, "ANCHOR_LEFT")
-        if render:ShowProfile(GameTooltip, info.fullName, render.Preset.UnitSmartPadding(ownerExisted)) then
+        if render:ShowProfile(GameTooltip, fullName, render.Preset.UnitSmartPadding(ownerExisted)) then
             return
         end
         if ownerSet and not ownerExisted and ownerSetSame then
@@ -2911,7 +2924,7 @@ do
     end
 
     local function OnLeave(self)
-        if not self.index or not config:Get("enableWhoTooltips") then
+        if not self.whoIndex or not config:Get("enableWhoTooltips") then
             return
         end
         GameTooltip:Hide()
@@ -2921,21 +2934,27 @@ do
         if not config:Get("enableWhoTooltips") then
             return
         end
+        local focus = GetMouseFocus()
+        if not buttons[focus] then
+            return
+        end
         GameTooltip:Hide()
-        util:ExecuteWidgetHandler(GetMouseFocus(), "OnEnter")
+        util:ExecuteWidgetHandler(focus, "OnEnter")
     end
 
     function tooltip:CanLoad()
-        return WhoListScrollFrame and WhoListScrollFrame.buttons
+        return WhoFrameButton1 and WhoList_Update
     end
 
     function tooltip:OnLoad()
         self:Enable()
-        for _, button in pairs(WhoListScrollFrame.buttons) do
+        for i = 1, WHOS_TO_DISPLAY do
+            local button = _G["WhoFrameButton" .. i]
+            buttons[button] = true
             button:HookScript("OnEnter", OnEnter)
             button:HookScript("OnLeave", OnLeave)
         end
-        hooksecurefunc(WhoListScrollFrame, "update", OnScroll)
+        hooksecurefunc("WhoList_Update", OnScroll)
     end
 
 end
@@ -2952,8 +2971,31 @@ do
 
     local RAIDERIO_MP_SCORE = L.RAIDERIO_MP_SCORE:gsub("%.", "|cffffffff|r.") -- TODO: make it part of the locale file like L.RAIDERIO_MP_SCORE_WHOCHAT
 
-    local FORMAT_GUILD = "^" .. util:FormatToPattern(WHO_LIST_GUILD_FORMAT) .. "$"
-    local FORMAT = "^" .. util:FormatToPattern(WHO_LIST_FORMAT) .. "$"
+    local FORMAT_GUILD, FORMAT_GUILD_ORDER = util:FormatToPattern(WHO_LIST_GUILD_FORMAT)
+    local FORMAT, FORMAT_ORDER = util:FormatToPattern(WHO_LIST_FORMAT)
+    FORMAT_GUILD = "^" .. FORMAT_GUILD .. "$"
+    FORMAT = "^" .. FORMAT .. "$"
+
+    local function MatchFormat(text, pattern, order)
+        if not order then
+            return text:match(pattern)
+        end
+        local captures = { text:match(pattern) }
+        local args = {}
+        for i = 1, #order do
+            args[order[i]] = captures[i]
+        end
+        return unpack(args, 1, #order)
+    end
+
+    local function GetWhoMythicRating(name)
+        for i = 1, GetNumWhoResults() do
+            local whoName, _, _, _, _, _, _, _, mythicRating = GetWhoInfo(i)
+            if whoName == name then
+                return mythicRating
+            end
+        end
+    end
 
     ---@param profile DataProviderCharacterProfile
     local function GetScore(profile)
@@ -2963,7 +3005,7 @@ do
         end
         local currentScore = keystoneProfile.mplusCurrent.score
         if currentScore > 0 then
-            return RAIDERIO_MP_SCORE .. ": " .. currentScore .. ". "
+            return RAIDERIO_MP_SCORE .. ": " .. currentScore
         end
     end
 
@@ -2971,18 +3013,19 @@ do
         if event ~= "CHAT_MSG_SYSTEM" or not config:Get("enableWhoMessages") then
             return false
         end
-        local nameLink, name, level, race, class, guild, zone = text:match(FORMAT_GUILD)
-        if not nameLink then
-            return false
-        end
+        local nameLink, name, level, race, class, guild, zone = MatchFormat(text, FORMAT_GUILD, FORMAT_GUILD_ORDER)
         if not zone then
             guild = nil
-            nameLink, name, level, race, class, zone = text:match(FORMAT)
+            nameLink, name, level, race, class, zone = MatchFormat(text, FORMAT, FORMAT_ORDER)
         end
         if not nameLink or not level or not util:IsMaxLevel(tonumber(level)) then ---@diagnostic disable-line: param-type-mismatch
             return false
         end
         local name, realm = util:GetNameRealm(nameLink)
+        local mythicRating = GetWhoMythicRating(nameLink)
+        if mythicRating and mythicRating > 0 then
+            provider:OverrideProfile(name, realm, mythicRating)
+        end
         local profile = provider:GetProfile(name, realm)
         if not profile or not profile.mythicKeystoneProfile then
             return false
@@ -4074,6 +4117,7 @@ do
             configOptions:CreateOptionToggle(L.SHOW_ON_PLAYER_UNITS, L.SHOW_ON_PLAYER_UNITS_DESC, "enableUnitTooltips")
             configOptions:CreateOptionToggle(L.SHOW_IN_FRIENDS, L.SHOW_IN_FRIENDS_DESC, "enableFriendsTooltips")
             configOptions:CreateOptionToggle(L.SHOW_ON_GUILD_ROSTER, L.SHOW_ON_GUILD_ROSTER_DESC, "enableGuildTooltips")
+            configOptions:CreateOptionToggle(L.SHOW_IN_WHO_UI, L.SHOW_IN_WHO_UI_DESC, "enableWhoTooltips")
             configOptions:CreateOptionToggle(L.SHOW_IN_SLASH_WHO_RESULTS, L.SHOW_IN_SLASH_WHO_RESULTS_DESC, "enableWhoMessages")
 
             -- add save button and cancel buttons
