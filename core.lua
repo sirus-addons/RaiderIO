@@ -754,6 +754,16 @@ do
         return util:GetDungeonByKeyValue("shortName", name) or util:GetDungeonByKeyValue("shortNameLocale", name)
     end
 
+    ---@return Dungeon|nil
+    function util:GetDungeonByMapName(name)
+        for i = 1, #DUNGEONS do
+            local dungeon = DUNGEONS[i]
+            if C_ChallengeMode.GetMapUIInfo(dungeon.keystone_instance) == name then
+                return dungeon
+            end
+        end
+    end
+
     ---@param object Region @Any interface widget object that supports the methods GetScript.
     ---@param handler string @The script handler like OnEnter, OnClick, etc.
     ---@return boolean|nil @If successfully executed returns true, otherwise false if nothing has been called. nil if the widget had no handler to execute.
@@ -924,17 +934,6 @@ do
     function util:IsUnitPlayer(arg1, arg2, region)
         local name, realm = util:GetNameRealm(arg1, arg2)
         return name == ns.PLAYER_NAME and realm == ns.PLAYER_REALM and (not region or region == ns.PLAYER_REGION)
-    end
-
-    ---@param factionId number @The wow factiongroup id
-    ---@return number @The RaiderIO Faction Id
-    function util:FactionGroupToFactionId(factionId)
-        -- We've got alliance as 1, and horde as 2
-        -- WoW has alliance as 1, but horde as 0
-        if factionId == 1 then
-            return 1
-        end
-        return 2
     end
 
     ---@param text string @The text that might contain the keystone level
@@ -1149,7 +1148,8 @@ do
         if not width or width <= 0 then
             return ""
         end
-        return format("|T982414:%d:%d:0:0:64:64:0:1:0:1|t", height or 1, width)
+        local texture = "|TInterface\\Common\\spacer:%d:%d:0:0:64:64:0:1:0:1|t"
+        return format(texture, height or 1, width * 100 / util:GetTooltipTextWidth(format(texture, 1, 100)) + 0.5)
     end
 
 end
@@ -1686,6 +1686,46 @@ do
         cache.mythicKeystoneProfile = mythicKeystoneProfile
         profileCache[guid] = cache
         return cache
+    end
+
+    function provider:CreateKeystoneRun(mapID, level, durationSec, mapScore, finishedSuccess)
+        local affixInfo = { level = level, score = mapScore, overTime = not finishedSuccess, durationSec = durationSec }
+        return {
+            challengeModeID = mapID,
+            bestRunLevel = level,
+            bestRunDurationMS = durationSec * 1000,
+            finishedSuccess = finishedSuccess,
+            mapScore = mapScore,
+            fortified = affixInfo,
+            tyrannical = affixInfo,
+        }
+    end
+
+    function provider:OverridePlayerProfile()
+        local runs = {}
+        for _, dungeon in ipairs(DUNGEONS) do
+            local intimeInfo, overtimeInfo = C_MythicPlus.GetSeasonBestForMap(dungeon.keystone_instance)
+            local bestInfo = intimeInfo
+            if overtimeInfo and (not bestInfo or overtimeInfo.dungeonScore > bestInfo.dungeonScore) then
+                bestInfo = overtimeInfo
+            end
+            if bestInfo then
+                runs[#runs + 1] = provider:CreateKeystoneRun(dungeon.keystone_instance, bestInfo.level, bestInfo.durationSec, bestInfo.dungeonScore, bestInfo == intimeInfo)
+            end
+        end
+        local name, realm = util:GetNameRealm("player")
+        local score, numRuns = C_ChallengeMode.GetOverallDungeonScore()
+        local profile = provider:OverrideProfile(name, realm, score, runs)
+        if profile then
+            local keystoneProfile = profile.mythicKeystoneProfile
+            local previousScore, previousSeason = C_MythicPlus.GetSeasonBestMythicRating()
+            keystoneProfile.numRuns = numRuns
+            if previousScore > 0 then
+                keystoneProfile.mplusPrevious.score, keystoneProfile.mplusPrevious.season = previousScore, previousSeason
+                keystoneProfile.hasRenderableData = true
+            end
+        end
+        return profile
     end
 
     ---@param name string
@@ -2605,40 +2645,12 @@ do
     local playerStatGUID
     local playerStatSent
 
-    local function CreateKeystoneRun(mapID, level, durationSec, mapScore, finishedSuccess)
-        local affixInfo = { level = level, score = mapScore, overTime = not finishedSuccess, durationSec = durationSec }
-        return {
-            challengeModeID = mapID,
-            bestRunLevel = level,
-            bestRunDurationMS = durationSec * 1000,
-            finishedSuccess = finishedSuccess,
-            mapScore = mapScore,
-            fortified = affixInfo,
-            tyrannical = affixInfo,
-        }
-    end
-
-    local function GetPlayerKeystoneRuns()
-        local runs = {}
-        for _, dungeon in ipairs(DUNGEONS) do
-            local intimeInfo, overtimeInfo = C_MythicPlus.GetSeasonBestForMap(dungeon.keystone_instance)
-            local bestInfo = intimeInfo
-            if overtimeInfo and (not bestInfo or overtimeInfo.dungeonScore > bestInfo.dungeonScore) then
-                bestInfo = overtimeInfo
-            end
-            if bestInfo then
-                runs[#runs + 1] = CreateKeystoneRun(dungeon.keystone_instance, bestInfo.level, bestInfo.durationSec, bestInfo.dungeonScore, bestInfo == intimeInfo)
-            end
-        end
-        return runs
-    end
-
     local function GetUnitKeystoneRuns(name)
         local runs = {}
         for _, dungeon in ipairs(DUNGEONS) do
             local statInfo = C_MythicPlus.GetPlayerStatsForMap(name, dungeon.keystone_instance)
             if statInfo and statInfo.level > 0 then
-                runs[#runs + 1] = CreateKeystoneRun(dungeon.keystone_instance, statInfo.level, statInfo.durationSec, statInfo.dungeonScore, statInfo.durationSec <= dungeon.timers[3])
+                runs[#runs + 1] = provider:CreateKeystoneRun(dungeon.keystone_instance, statInfo.level, statInfo.durationSec, statInfo.dungeonScore, statInfo.durationSec <= dungeon.timers[3])
             end
         end
         return runs
@@ -2704,20 +2716,10 @@ do
             return
         end
         if util:IsUnitMaxLevel(unit) then
-            local name, realm = util:GetNameRealm(unit)
             if UnitIsUnit(unit, "player") then
-                local score, numRuns = C_ChallengeMode.GetOverallDungeonScore()
-                local profile = provider:OverrideProfile(name, realm, score, GetPlayerKeystoneRuns())
-                if profile then
-                    local keystoneProfile = profile.mythicKeystoneProfile
-                    local previousScore, previousSeason = C_MythicPlus.GetSeasonBestMythicRating()
-                    keystoneProfile.numRuns = numRuns
-                    if previousScore > 0 then
-                        keystoneProfile.mplusPrevious.score, keystoneProfile.mplusPrevious.season = previousScore, previousSeason
-                        keystoneProfile.hasRenderableData = true
-                    end
-                end
+                provider:OverridePlayerProfile()
             else
+                local name, realm = util:GetNameRealm(unit)
                 local runs = GetUnitKeystoneRuns(name)
                 local _, unitRealm = UnitName(unit)
                 if not runs[1] and (not unitRealm or unitRealm == "") then
@@ -2876,7 +2878,7 @@ do
 end
 
 -- profile.lua
--- dependencies: module, callback, config, render
+-- dependencies: module, callback, config, provider, render
 do
 
     ---@class ProfileModule : Module
@@ -2884,6 +2886,7 @@ do
     local callback = ns:GetModule("Callback") ---@type CallbackModule
     local config = ns:GetModule("Config") ---@type ConfigModule
     local render = ns:GetModule("Render") ---@type RenderModule
+    local provider = ns:GetModule("Provider") ---@type ProviderModule
 
     local function IsFrame(widget)
         return type(widget) == "table" and type(widget.GetObjectType) == "function" and widget
@@ -2929,7 +2932,7 @@ do
             name = nil,
             strata = "TOOLTIP",
         },
-        -- overrides the default PVEFrame anchor behavior when Premade Groups Filter is loaded
+        -- overrides the default LFDParentFrame anchor behavior when Premade Groups Filter is loaded
         {
             name = "PremadeGroupsFilterDialog",
             hook = function(anchor, frame, updatePosition)
@@ -2942,9 +2945,9 @@ do
                 return frame:IsShown() and (not frame.MoveableToggle or not frame.MoveableToggle:GetChecked())
             end,
         },
-        -- the default PVEFrame player profile and anchor behavior
+        -- the default LFDParentFrame player profile and anchor behavior
         {
-            name = "PVEFrame",
+            name = "LFDParentFrame",
             show = function(anchor, frame)
                 if not frame:IsShown() or not config:Get("showRaiderIOProfile") then
                     return
@@ -3138,7 +3141,7 @@ do
     end
 
     function profile:CanLoad()
-        return not tooltip and config:IsEnabled() and _G.PVEFrame
+        return not tooltip and config:IsEnabled() and _G.LFDParentFrame
     end
 
     function profile:OnLoad()
@@ -3197,6 +3200,9 @@ do
         end
         tooltip:SetOwner(tooltipAnchor, "ANCHOR_NONE")
         tooltip:SetPoint("TOPLEFT", tooltipAnchor, "TOPRIGHT", 0, 0)
+        if IsPlayer(unit, name, realm, region) then
+            provider:OverridePlayerProfile()
+        end
         local success
         if not isPlayer or not config:Get("hidePersonalRaiderIOProfile") then
             if unit and UnitExists(unit) then
@@ -3224,7 +3230,7 @@ do
 end
 
 -- lfgtooltip.lua
--- dependencies: module, config, util, render, profile
+-- dependencies: module, config, util, render, profile, provider
 do
 
     ---@class LfgTooltipModule : Module
@@ -3248,25 +3254,42 @@ do
     local OnLeave
     local cleanupPending
 
+    local function AddDungeonScoreRun(runs, dungeon, info)
+        if not dungeon or not info or not info.bestRunLevel or info.bestRunLevel <= 0 then
+            return
+        end
+        local durationSec = (info.bestRunDurationMs or 0) / 1000
+        if durationSec <= 0 then
+            local chests = info.finishedSuccess and min(max(info.bestLevelIncrement or 1, 1), 3) or 0
+            durationSec = chests > 0 and dungeon.timers[4 - chests] or dungeon.timers[3] + 1
+        end
+        runs[#runs + 1] = provider:CreateKeystoneRun(dungeon.keystone_instance, info.bestRunLevel, durationSec, info.mapScore, info.finishedSuccess)
+    end
+
+    local function OverrideDungeonScore(fullName, score, activityID, activityScoreInfo, bestScoreInfo)
+        local runs = {}
+        AddDungeonScoreRun(runs, util:GetDungeonByLFDActivityID(activityID), activityScoreInfo)
+        AddDungeonScoreRun(runs, bestScoreInfo and util:GetDungeonByMapName(bestScoreInfo.mapName), bestScoreInfo)
+        local name, realm = util:GetNameRealm(fullName)
+        provider:OverrideProfile(name, realm, score, runs)
+    end
+
     local function SetSearchEntry(tooltip, resultID, autoAcceptOption)
         if not config:Get("enableLFGTooltips") then
             return
         end
         local entry = C_LFGList.GetSearchResultInfo(resultID)
-        if not entry or not entry.leaderName then
+        if not entry or not entry.leaderName or entry.leaderName == "" then
             table.wipe(currentResult)
             return
         end
-        local leaderFaction = util:FactionGroupToFactionId(entry.leaderFactionGroup)
-        local activityInfo = C_LFGList.GetActivityInfoTable(entry.activityID, nil, entry.isWarMode)
+        local activityInfo = C_LFGList.GetActivityInfoTable(entry.activityID)
         if activityInfo and activityInfo.isMythicPlusActivity and entry.leaderOverallDungeonScore then
-            local leaderName, leaderRealm = util:GetNameRealm(entry.leaderName)
-            provider:OverrideProfile(leaderName, leaderRealm, entry.leaderOverallDungeonScore)
+            OverrideDungeonScore(entry.leaderName, entry.leaderOverallDungeonScore, entry.activityID, entry.leaderDungeonScoreInfo, entry.leaderBestDungeonScoreInfo)
         end
         currentResult.activityID = entry.activityID
         currentResult.leaderName = entry.leaderName
-        currentResult.leaderFaction = leaderFaction
-        currentResult.keystoneLevel = util:GetKeystoneLevelFromText(entry.title) or util:GetKeystoneLevelFromText(entry.description) or 0
+        currentResult.keystoneLevel = util:GetKeystoneLevelFromText(entry.name) or util:GetKeystoneLevelFromText(entry.comment) or 0
         local success1 = render:ShowProfile(tooltip, currentResult.leaderName, render.Preset.Unit(render.Flags.MOD_STICKY), currentResult)
         local success2 = profile:ShowProfile(tooltip, currentResult.leaderName, currentResult)
         if success1 or success2 then
@@ -3295,14 +3318,11 @@ do
     end
 
     local function ShowApplicantProfile(parent, applicantID, memberIdx)
-        local fullName, _, _, _, _, _, _, _, _, _, _, dungeonScore, _, factionGroup = C_LFGList.GetApplicantMemberInfo(applicantID, memberIdx)
+        local fullName, _, _, _, _, _, _, _, _, _, dungeonScore = C_LFGList.GetApplicantMemberInfo(applicantID, memberIdx)
         if not fullName then
             return false
         end
-        if dungeonScore then
-            local name, realm = util:GetNameRealm(fullName)
-            provider:OverrideProfile(name, realm, dungeonScore)
-        end
+        OverrideDungeonScore(fullName, dungeonScore, currentResult.activityID, C_LFGList.GetApplicantDungeonScoreForListing(applicantID, memberIdx, currentResult.activityID), C_LFGList.GetApplicantBestDungeonScore(applicantID, memberIdx))
         local ownerSet, ownerExisted, ownerSetSame = util:SetOwnerSafely(GameTooltip, parent, "ANCHOR_NONE", 0, 0)
         if render:ShowProfile(GameTooltip, fullName, render.Preset.Unit(render.Flags.MOD_STICKY), currentResult) then
             return true, fullName
@@ -3344,20 +3364,18 @@ do
     end
 
     function tooltip:CanLoad()
-        return profile:IsEnabled() and _G.LFGListSearchPanelScrollFrameButton1 and _G.LFGListApplicationViewerScrollFrameButton1
+        return profile:IsEnabled() and _G.LFGListFrame
     end
 
     function tooltip:OnLoad()
         self:Enable()
         -- the player looking at groups
         hooksecurefunc("LFGListUtil_SetSearchEntryTooltip", SetSearchEntry)
-        for i = 1, 10 do
-            local button = _G["LFGListSearchPanelScrollFrameButton" .. i]
+        for _, button in ipairs(_G.LFGListFrame.SearchPanel.ScrollFrame.buttons) do
             button:HookScript("OnLeave", OnLeave)
         end
         -- the player hosting a group looking at applicants
-        for i = 1, 14 do
-            local button = _G["LFGListApplicationViewerScrollFrameButton" .. i]
+        for _, button in ipairs(_G.LFGListFrame.ApplicationViewer.ScrollFrame.buttons) do
             button:HookScript("OnEnter", OnEnter)
             button:HookScript("OnLeave", OnLeave)
         end
@@ -3941,9 +3959,19 @@ do
             configOptions:CreatePadding()
             configOptions:CreateHeadline(L.CONFIG_WHERE_TO_SHOW_TOOLTIPS)
             configOptions:CreateOptionToggle(L.SHOW_ON_PLAYER_UNITS, L.SHOW_ON_PLAYER_UNITS_DESC, "enableUnitTooltips")
+            configOptions:CreateOptionToggle(L.SHOW_IN_LFD, L.SHOW_IN_LFD_DESC, "enableLFGTooltips")
             configOptions:CreateOptionToggle(L.SHOW_IN_FRIENDS, L.SHOW_IN_FRIENDS_DESC, "enableFriendsTooltips")
             configOptions:CreateOptionToggle(L.SHOW_ON_GUILD_ROSTER, L.SHOW_ON_GUILD_ROSTER_DESC, "enableGuildTooltips")
             configOptions:CreateOptionToggle(L.SHOW_IN_WHO_UI, L.SHOW_IN_WHO_UI_DESC, "enableWhoTooltips")
+
+            configOptions:CreatePadding()
+            configOptions:CreateHeadline(L.TOOLTIP_PROFILE)
+            configOptions:CreateOptionToggle(L.SHOW_RAIDERIO_PROFILE, L.SHOW_RAIDERIO_PROFILE_DESC, "showRaiderIOProfile")
+            configOptions:CreateOptionToggle(L.HIDE_OWN_PROFILE, L.HIDE_OWN_PROFILE_DESC, "hidePersonalRaiderIOProfile")
+            configOptions:CreateOptionToggle(L.SHOW_LEADER_PROFILE, L.SHOW_LEADER_PROFILE_DESC, "enableProfileModifier")
+            configOptions:CreateOptionToggle(L.INVERSE_PROFILE_MODIFIER, L.INVERSE_PROFILE_MODIFIER_DESC, "inverseProfileModifier")
+            configOptions:CreateOptionToggle(L.ENABLE_AUTO_FRAME_POSITION, L.ENABLE_AUTO_FRAME_POSITION_DESC, "positionProfileAuto")
+            configOptions:CreateOptionToggle(L.ENABLE_LOCK_PROFILE_FRAME, L.ENABLE_LOCK_PROFILE_FRAME_DESC, "lockProfile")
 
             -- add save button and cancel buttons
             local buttons = configOptions:CreateWidget("Frame", 4, configButtonFrame)
