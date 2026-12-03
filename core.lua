@@ -30,7 +30,6 @@ do
     ---@field public HEADLINE_MODE table<string, number> @Enum over headline modes
     ---@field public ROLE_ICONS RoleIcons @Collection of roles and their icons
     ---@field public KEYSTONE_LEVEL_PATTERN table<number, string> @Table over patterns matching keystone levels in strings
-    ---@field public KEYSTONE_LEVEL_TO_SCORE table<number, number> @Table over keystone levels and the base score for that level
     ---@field public PREVIOUS_SEASON_SCORE_RELEVANCE_THRESHOLD number @Threshold that current season must surpass from previous season to be considered better and shown as primary in addon
     ---@field public CUSTOM_ICONS table<string, table<string, CustomIcon>> @Map over custom icons separated by file. Each icon supports a custom metatable for request handling
     ---@field public WEEKLY_RESET_TIME number @Weekly reset timer
@@ -194,38 +193,6 @@ do
         "(%d+)"
     }
 
-    ns.KEYSTONE_LEVEL_TO_SCORE = {
-        [2] = 40,
-        [3] = 45,
-        [4] = 55,
-        [5] = 60,
-        [6] = 65,
-        [7] = 75,
-        [8] = 80,
-        [9] = 85,
-        [10] = 100,
-        [11] = 105,
-        [12] = 110,
-        [13] = 115,
-        [14] = 120,
-        [15] = 125,
-        [16] = 130,
-        [17] = 135,
-        [18] = 140,
-        [19] = 145,
-        [20] = 150,
-        [21] = 155,
-        [22] = 160,
-        [23] = 165,
-        [24] = 170,
-        [25] = 175,
-        [26] = 180,
-        [27] = 185,
-        [28] = 190,
-        [29] = 195,
-        [30] = 200
-    }
-
 end
 
 -- data.lua (ns)
@@ -255,13 +222,6 @@ do
     ---@return Dungeon[]
     function ns:GetDungeonData()
         return DUNGEONS
-    end
-
-    ---@class ScoreStatsCollection
-
-    ---@return ScoreStatsCollection<number, number>
-    function ns:GetScoreStatsData()
-        return ns.SCORE_STATS or ns.scoreLevelStats -- DEPRECATED: ns.scoreLevelStats
     end
 
 end
@@ -1033,8 +993,6 @@ do
         return focusDungeon
     end
 
-    local SCORE_STATS = ns:GetScoreStatsData()
-
     ---@param score number @the score amount we wish to get a color for.
     ---@return number, number, number @r, g, b
     function util:GetScoreColor(score)
@@ -1102,11 +1060,6 @@ do
             return "FFFFFF"
         end
         return 1, 1, 1
-    end
-
-    ---@param level number @The keystone level.
-    function util:GetKeystoneAverageScoreForLevel(level)
-        return SCORE_STATS[level]
     end
 
     ---@param weekOffset? number @optional weekly offset. set this to 1 for next week affixes.
@@ -2012,10 +1965,6 @@ do
     ---@field public item number @itemID or keystoneID from the link itself
     ---@field public instance number @instanceID
     ---@field public level number @level 2 and higher
-    ---@field public affix1 number @optional affix ID
-    ---@field public affix2 number @optional affix ID
-    ---@field public affix3 number @optional affix ID
-    ---@field public affix4 number @optional affix ID
 
     ---@param tooltip GameTooltip
     ---@param keystone KeystoneInfo
@@ -2378,21 +2327,17 @@ do
         if state.type == StateType.Keystone then
             ---@type KeystoneInfo
             local keystone = state.args
-            if keystone and keystone.link then
-                local baseScore = ns.KEYSTONE_LEVEL_TO_SCORE[keystone.level]
-                if baseScore then
+            if keystone and keystone.link and keystone.instance then
+                local dungeon = util:GetDungeonByKeystoneID(keystone.instance)
+                if dungeon then
+                    local dungeonName = C_ChallengeMode.GetMapUIInfo(dungeon.keystone_instance) or dungeon.name
                     tooltip:AddLine(" ")
-                    tooltip:AddDoubleLine(L.RAIDERIO_MP_BASE_SCORE, baseScore, 1, 0.85, 0, 1, 1, 1)
-                    local avgScore = util:GetKeystoneAverageScoreForLevel(keystone.level)
-                    if avgScore and config:Get("showAverageScore") then
-                        tooltip:AddDoubleLine(format(L.RAIDERIO_AVERAGE_PLAYER_SCORE, keystone.level), avgScore, 1, 1, 1, util:GetScoreColor(avgScore))
+                    if keystone.link:find("keystone:", 1, true) then
+                        tooltip:AddLine(dungeonName, 1, 0.85, 0)
+                    else
+                        tooltip:AddDoubleLine(dungeonName, "+" .. keystone.level, 1, 0.85, 0, 1, 1, 1)
                     end
-                    if keystone.instance then
-                        local dungeon = util:GetDungeonByKeystoneID(keystone.instance)
-                        if dungeon then
-                            AppendGroupLevelsToTooltip(tooltip, keystone, dungeon)
-                        end
-                    end
+                    AppendGroupLevelsToTooltip(tooltip, keystone, dungeon)
                     -- keystone information added to tooltip successfully
                     return true
                 end
@@ -2566,12 +2511,6 @@ do
                 score = 0
             end
             return util:GetScoreColor(score, ...)
-        end,
-        GetScoreForKeystone = function(level)
-            if not level then return end
-            local base = ns.KEYSTONE_LEVEL_TO_SCORE[level]
-            local average = util:GetKeystoneAverageScoreForLevel(level)
-            return base, average
         end
     }
 
@@ -2593,12 +2532,6 @@ do
                 return
             end
             return pristine.GetScoreColor(...)
-        end,
-        GetScoreForKeystone = function(...)
-            if not IsSafe() then
-                return
-            end
-            return pristine.GetScoreForKeystone(...)
         end,
     }
 
@@ -3457,40 +3390,31 @@ do
     local config = ns:GetModule("Config") ---@type ConfigModule
     local render = ns:GetModule("Render") ---@type RenderModule
 
-    local KEYSTONE_PATTERN = "keystone:(%d+):(.-):(.-):(.-):(.-):(.-):(.-)"
-    local KEYSTONE_ITEM_PATTERN_1 = "item:(187786):.-:.-:.-:.-:.-:.-:.-:.-:.-:.-:.-:.-:(%d+):(%d+):(%d+):(%d+):(%d+):(.-):(.-):(.-):(.-):(.-):(.-):(.-):(.-)"
-    local KEYSTONE_ITEM_PATTERN_2 = "item:(180653):.-:.-:.-:.-:.-:.-:.-:.-:.-:.-:.-:.-:(%d+):(%d+):(%d+):(%d+):(%d+):(.-):(.-):(.-):(.-):(.-):(.-):(.-):(.-)"
+    local KEYSTONE_PATTERN = "keystone:(%d+):%d+:(%d+):(%d+)"
 
     ---@type table<table, KeystoneInfo>
     local currentKeystone = {}
 
     local function GetKeystoneInfo(link)
-        local item, instance, level, affix1, affix2, affix3, affix4, _ = link:match(KEYSTONE_PATTERN)
-        if not item then
-            item, _, _, instance, _, level, _, affix1, _, affix2, _, affix3, _, affix4 = link:match(KEYSTONE_ITEM_PATTERN_1)
-        end
-        if not item then
-            item, _, _, instance, _, level, _, affix1, _, affix2, _, affix3, _, affix4 = link:match(KEYSTONE_ITEM_PATTERN_2)
-        end
+        local item, instance, level = link:match(KEYSTONE_PATTERN)
         if item then
-            item, instance, level, affix1, affix2, affix3, affix4 = tonumber(item), tonumber(instance), tonumber(level), tonumber(affix1), tonumber(affix2), tonumber(affix3), tonumber(affix4)
+            return tonumber(item), tonumber(instance), tonumber(level)
         end
-        return item, instance, level, affix1, affix2, affix3, affix4
+        local ownedItem, ownedInstance, ownedLevel = C_MythicPlus.GetOwnerKeystoneInfo()
+        if ownedItem and tonumber(link:match("item:(%d+)")) == ownedItem then
+            return ownedItem, ownedInstance, ownedLevel
+        end
     end
 
     ---@param keystone KeystoneInfo
     local function UpdateKeystoneInfo(keystone, link)
         keystone.link = link
-        keystone.item, keystone.instance, keystone.level, keystone.affix1, keystone.affix2, keystone.affix3, keystone.affix4 = GetKeystoneInfo(link)
+        keystone.item, keystone.instance, keystone.level = GetKeystoneInfo(link)
         return keystone.link and keystone.level
     end
 
-    local function OnTooltipSetItem(self)
+    local function ShowKeystone(self, link)
         if not config:Get("enableKeystoneTooltips") then
-            return
-        end
-        local _, link = self:GetItem()
-        if not link or type(link) ~= "string" then
             return
         end
         local keystone = currentKeystone[self]
@@ -3502,6 +3426,19 @@ do
             return
         end
         render:ShowKeystone(self, keystone)
+    end
+
+    local function OnTooltipSetItem(self)
+        local _, link = self:GetItem()
+        if type(link) == "string" then
+            ShowKeystone(self, link)
+        end
+    end
+
+    local function OnSetHyperlink(self, link)
+        if self:IsShown() and type(link) == "string" and link:find("keystone:", 1, true) then
+            ShowKeystone(self, link)
+        end
     end
 
     local function OnTooltipCleared(self)
@@ -3517,9 +3454,11 @@ do
         GameTooltip:HookScript("OnTooltipSetItem", OnTooltipSetItem)
         GameTooltip:HookScript("OnTooltipCleared", OnTooltipCleared)
         GameTooltip:HookScript("OnHide", OnHide)
+        hooksecurefunc(GameTooltip, "SetHyperlink", OnSetHyperlink)
         ItemRefTooltip:HookScript("OnTooltipSetItem", OnTooltipSetItem)
         ItemRefTooltip:HookScript("OnTooltipCleared", OnTooltipCleared)
         ItemRefTooltip:HookScript("OnHide", OnHide)
+        hooksecurefunc(ItemRefTooltip, "SetHyperlink", OnSetHyperlink)
     end
 
 end
@@ -3951,7 +3890,6 @@ do
             configOptions:CreateOptionToggle(L.ENABLE_NO_SCORE_COLORS, L.ENABLE_NO_SCORE_COLORS_DESC, "disableScoreColors")
             -- configOptions:CreateOptionToggle(L.SHOW_CHESTS_AS_MEDALS, L.SHOW_CHESTS_AS_MEDALS_DESC, "showMedalsInsteadOfText")
             configOptions:CreateOptionToggle(L.SHOW_KEYSTONE_INFO, L.SHOW_KEYSTONE_INFO_DESC, "enableKeystoneTooltips")
-            configOptions:CreateOptionToggle(L.SHOW_AVERAGE_PLAYER_SCORE_INFO, L.SHOW_AVERAGE_PLAYER_SCORE_INFO_DESC, "showAverageScore")
             configOptions:CreateOptionToggle(L.SHOW_SCORE_IN_COMBAT, L.SHOW_SCORE_IN_COMBAT_DESC, "showScoreInCombat")
             configOptions:CreateOptionToggle(L.SHOW_SCORE_WITH_MODIFIER, L.SHOW_SCORE_WITH_MODIFIER_DESC, "showScoreModifier")
             configOptions:CreateOptionToggle(L.USE_ENGLISH_ABBREVIATION, L.USE_ENGLISH_ABBREVIATION_DESC, "useEnglishAbbreviations")

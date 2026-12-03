@@ -6,7 +6,6 @@
 	<Script file="locale\ruRU.lua" />
 
 	<Script file="db\db_dungeons.lua" />
-	<Script file="db\db_score_stats.lua" />
 
 	<Script file="core.lua" />
 
