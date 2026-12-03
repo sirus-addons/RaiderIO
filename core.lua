@@ -264,32 +264,6 @@ do
         return ns.SCORE_STATS or ns.scoreLevelStats -- DEPRECATED: ns.scoreLevelStats
     end
 
-    ---@return ScoreColorCollection<number, ScoreColor>
-    function ns:GetScoreTiersData()
-        return ns.SCORE_TIERS or ns.scoreTiers -- DEPRECATED: ns.scoreTiers
-    end
-
-    ---@class ScoreTierSimple
-    ---@field public score number
-    ---@field public quality number
-
-    ---@class ScoreTiersSimpleCollection
-
-    ---@return ScoreTiersSimpleCollection<number, ScoreTierSimple>
-    function ns:GetScoreTiersSimpleData()
-        return ns.SCORE_TIERS_SIMPLE or ns.scoreTiersSimple -- DEPRECATED: ns.scoreTiersSimple
-    end
-
-    ---@return ScoreColorCollection<number, ScoreColor>
-    function ns:GetScoreTiersPrevData()
-        return ns.SCORE_TIERS_PREV or ns.previousScoreTiers -- DEPRECATED ns.previousScoreTiers
-    end
-
-    ---@return ScoreTiersSimpleCollection<number, ScoreTierSimple>
-    function ns:GetScoreTiersSimplePrevData()
-        return ns.SCORE_TIERS_SIMPLE_PREV or ns.previousScoreTiersSimple -- DEPRECATED: ns.previousScoreTiersSimple
-    end
-
 end
 
 -- module.lua (ns)
@@ -628,7 +602,6 @@ do
         enableKeystoneTooltips = true,
         mplusHeadlineMode = 1,
         useEnglishAbbreviations = false,
-        showSimpleScoreColors = false,
         showScoreInCombat = true,
         showScoreModifier = false, -- NEW in 9.0
         disableScoreColors = false,
@@ -1061,45 +1034,16 @@ do
         return focusDungeon
     end
 
-    local SCORE_TIER = ns:GetScoreTiersData()
-    local SCORE_TIER_SIMPLE = ns:GetScoreTiersSimpleData()
-    local SCORE_TIER_PREV = ns:GetScoreTiersPrevData()
-    local SCORE_TIER_PREV_SIMPLE = ns:GetScoreTiersSimplePrevData()
     local SCORE_STATS = ns:GetScoreStatsData()
 
     ---@param score number @the score amount we wish to get a color for.
-    ---@param isPreviousSeason? boolean @true to show colors based on the previous season color scheme, otherwise false to use this seasons color scheme.
     ---@return number, number, number @r, g, b
-    function util:GetScoreColor(score, isPreviousSeason)
+    function util:GetScoreColor(score)
         -- if no or empty score or the settings do not let us color scores return white color
         if not config:IsEnabled() or not score or score == 0 or config:Get("disableScoreColors") then
             return 1, 1, 1
         end
-        -- pick the current or previous season color data
-        local colors = isPreviousSeason and SCORE_TIER_PREV or SCORE_TIER
-        local colorsSimple = isPreviousSeason and SCORE_TIER_PREV_SIMPLE or SCORE_TIER_SIMPLE
-        -- if simple colors are enabled we use the simple color table
-        if config:Get("showSimpleScoreColors") then
-            local quality = 1
-            for i = 1, #colorsSimple do
-                local tier = colorsSimple[i]
-                if score >= tier.score then
-                    quality = tier.quality
-                    break
-                end
-            end
-            local r, g, b = GetItemQualityColor(quality)
-            return r, g, b
-        end
-        -- otherwise we use regular color table
-        for i = 1, #colors do
-            local tier = colors[i]
-            if score >= tier.score then
-                return tier.color[1], tier.color[2], tier.color[3]
-            end
-        end
-        -- fallback to gray color if nothing else returned anything
-        return 0.62, 0.62, 0.62
+        return C_ChallengeMode.GetDungeonScoreRarityColor(score):GetRGB()
     end
 
     ---@type table<string, string|number>
@@ -2289,7 +2233,7 @@ do
                     if showHeader then
                         if headlineMode == ns.HEADLINE_MODE.BEST_SEASON then
                             if ns.PREVIOUS_SEASON_SCORE_RELEVANCE_THRESHOLD * keystoneProfile.mplusPrevious.score > keystoneProfile.mplusCurrent.score then
-                                tooltip:AddDoubleLine(GetSeasonLabel(L.RAIDERIO_MP_BEST_SCORE, keystoneProfile.mplusPrevious.season), GetScoreText(keystoneProfile.mplusPrevious), 1, 0.85, 0, util:GetScoreColor(keystoneProfile.mplusPrevious.score, true))
+                                tooltip:AddDoubleLine(GetSeasonLabel(L.RAIDERIO_MP_BEST_SCORE, keystoneProfile.mplusPrevious.season), GetScoreText(keystoneProfile.mplusPrevious), 1, 0.85, 0, util:GetScoreColor(keystoneProfile.mplusPrevious.score))
                                 if keystoneProfile.mplusCurrent.score > 0 then
                                     tooltip:AddDoubleLine(GetSeasonLabel(L.CURRENT_SCORE), GetScoreText(keystoneProfile.mplusCurrent), 1, 1, 1, util:GetScoreColor(keystoneProfile.mplusCurrent.score))
                                 end
@@ -2305,14 +2249,14 @@ do
                                 tooltip:AddDoubleLine(GetSeasonLabel(L.CURRENT_SCORE), GetScoreText(keystoneProfile.mplusCurrent), r, g, b, util:GetScoreColor(keystoneProfile.mplusCurrent.score))
                             end
                             if ns.PREVIOUS_SEASON_SCORE_RELEVANCE_THRESHOLD * keystoneProfile.mplusPrevious.score > keystoneProfile.mplusCurrent.score then
-                                tooltip:AddDoubleLine(GetSeasonLabel(L.PREVIOUS_SCORE, keystoneProfile.mplusPrevious.season), GetScoreText(keystoneProfile.mplusPrevious), r, g, b, util:GetScoreColor(keystoneProfile.mplusPrevious.score, true))
+                                tooltip:AddDoubleLine(GetSeasonLabel(L.PREVIOUS_SCORE, keystoneProfile.mplusPrevious.season), GetScoreText(keystoneProfile.mplusPrevious), r, g, b, util:GetScoreColor(keystoneProfile.mplusPrevious.score))
                             end
                         else -- if headlineMode == ns.HEADLINE_MODE.CURRENT_SEASON then
                             if keystoneProfile.mplusCurrent.score > 0 or keystoneProfile.mplusPrevious.score == 0 then
                                 tooltip:AddDoubleLine(GetSeasonLabel(L.RAIDERIO_MP_SCORE), GetScoreText(keystoneProfile.mplusCurrent), 1, 0.85, 0, util:GetScoreColor(keystoneProfile.mplusCurrent.score))
                             end
                             if keystoneProfile.mplusPrevious.score > 0 then
-                                tooltip:AddDoubleLine(GetSeasonLabel(L.PREVIOUS_SCORE, keystoneProfile.mplusPrevious.season), GetScoreText(keystoneProfile.mplusPrevious), 1, 1, 1, util:GetScoreColor(keystoneProfile.mplusPrevious.score, true))
+                                tooltip:AddDoubleLine(GetSeasonLabel(L.PREVIOUS_SCORE, keystoneProfile.mplusPrevious.season), GetScoreText(keystoneProfile.mplusPrevious), 1, 1, 1, util:GetScoreColor(keystoneProfile.mplusPrevious.score))
                             end
                         end
                     end
@@ -2621,7 +2565,7 @@ do
     ---@class RaiderIOInterface
     ---@field public GetProfile function @Returns a table containing the characters profile and data from the different data providers like mythic keystones and raiding. Usage: `RaiderIO.GetProfile(name, realm, faction[, region])` or `RaiderIO.GetProfile(unit)`
     ---@field public ShowProfile function @Returns true or false depending if the profile could be drawn on the provided tooltip. `RaiderIO.ShowProfile(tooltip, name, realm, faction[, region])` or `RaiderIO.ShowProfile(tooltip, unit, faction[, region])`
-    ---@field public GetScoreColor function @Returns the color (r, g, b) for a given score. `RaiderIO.GetScoreColor(score[, isPreviousSeason])`
+    ---@field public GetScoreColor function @Returns the color (r, g, b) for a given score. `RaiderIO.GetScoreColor(score)`
 
     ---@type RaiderIOInterface
     _G.RaiderIO = setmetatable({}, {
@@ -3986,7 +3930,6 @@ do
             configOptions:CreatePadding()
             configOptions:CreateHeadline(L.GENERAL_TOOLTIP_OPTIONS)
             configOptions:CreateOptionToggle(L.SHOW_ROLE_ICONS, L.SHOW_ROLE_ICONS_DESC, "showRoleIcons")
-            configOptions:CreateOptionToggle(L.ENABLE_SIMPLE_SCORE_COLORS, L.ENABLE_SIMPLE_SCORE_COLORS_DESC, "showSimpleScoreColors")
             configOptions:CreateOptionToggle(L.ENABLE_NO_SCORE_COLORS, L.ENABLE_NO_SCORE_COLORS_DESC, "disableScoreColors")
             -- configOptions:CreateOptionToggle(L.SHOW_CHESTS_AS_MEDALS, L.SHOW_CHESTS_AS_MEDALS_DESC, "showMedalsInsteadOfText")
             configOptions:CreateOptionToggle(L.SHOW_KEYSTONE_INFO, L.SHOW_KEYSTONE_INFO_DESC, "enableKeystoneTooltips")

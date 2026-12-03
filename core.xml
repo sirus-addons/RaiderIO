@@ -7,8 +7,6 @@
 
 	<Script file="db\db_dungeons.lua" />
 	<Script file="db\db_score_stats.lua" />
-	<Script file="db\db_score_tiers.lua" />
-	<Script file="db\db_score_tiers_prev.lua" />
 
 	<Script file="core.lua" />
 
