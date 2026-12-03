@@ -1006,11 +1006,11 @@ do
 
     ---@return Dungeon|nil
     function util:GetInstanceStatus()
-        local _, instanceType, _, _, _, _, _, instanceMapID = GetInstanceInfo()
+        local _, instanceType = GetInstanceInfo()
         if instanceType ~= "party" then
             return
         end
-        return util:GetDungeonByInstanceMapID(instanceMapID)
+        return util:GetDungeonByInstanceMapID(GetCurrentMapAreaID() - 1)
     end
 
     function util:GetLFDStatusForCurrentActivity(activityID)
