@@ -61,8 +61,6 @@ Mythic+ tooltips have a lot of parts to them:
 - `Timed #+ Runs`: These lines indicate how many M+ runs have been completed by this player within the timer over the course of the current season. The player's two highest categories of Timed Runs will show by default.
 - `Main's Best M+ Score` / `Main's Current M+ Score`: This indicates the best character score on this player's account, if they have [registered on Raider.IO](https://raider.io/register) and linked their Battle.Net account. This will only show if the Main's Score is greater than the current character's score. If someone has a good score on their main, then much of their prior experience will help them perform better in dungeons while on their alt.
 
-Role icons included on Mythic+ tooltips can be thought of as badges earned by accumulating certain amounts of score while playing as that role. Fully opaque icons indicate they've earned at least 80% of their overall score in that role. Semi-transparent role icons indicate they have earned at least 40% of their overall score in that role.
-
 ### Recruitment Tooltips
 
 We currently determine the profile to show based on a priority order for the entity and activity type. Our overall rationale is that we want the most common organized activities to take precedence when choosing what to show in-game.
@@ -219,7 +217,6 @@ This table contains data depending on what providers are loaded. This documentat
 ```
 {
   hasRenderableData = boolean - if false pretend the table was nil instead (the database is outdated so we don't want to show inaccurate data)
-  currentRoleOrdinalIndex = number
   currentScore = number
   fortifiedDungeons = number[]
   fortifiedDungeonTimes = number[]
@@ -231,16 +228,13 @@ This table contains data depending on what providers are loaded. This documentat
   keystoneFivePlus = number
   keystoneTenPlus = number
   keystoneTwentyPlus = number
-  mainCurrentRoleOrdinalIndex = number
   mainCurrentScore = number | nil
-  mainPreviousRoleOrdinalIndex = number
   mainPreviousScore = number | nil
   mainPreviousScoreSeason = number
   mplusCurrent = RaiderIOMythicKeystoneRoleInfo
   mplusMainCurrent = RaiderIOMythicKeystoneRoleInfo
   mplusMainPrevious = RaiderIOMythicKeystoneRoleInfo
   mplusPrevious = RaiderIOMythicKeystoneRoleInfo
-  previousRoleOrdinalIndex = number
   previousScore = number
   previousScoreSeason = number
   sortedDungeons = RaiderIOMythicKeystoneDungeonProfile[]
@@ -288,20 +282,10 @@ This table contains data depending on what providers are loaded. This documentat
 }
 ```
 
-##### RaiderIOMythicKeystoneRole
-
-```
-{
-  [1] = "tank" | "healer" | "dps
-  [2] = "full" | "partial"
-}
-```
-
 ##### RaiderIOMythicKeystoneRoleInfo
 
 ```
 {
-  roles = RaiderIOMythicKeystoneRole[]
   score = number
   season = number | nil
 }

@@ -28,7 +28,6 @@ do
     ---@field public PLAYER_REALM string @The realm of the player character
     ---@field public CURRENT_SEASON number @The current mythic keystone season
     ---@field public HEADLINE_MODE table<string, number> @Enum over headline modes
-    ---@field public ROLE_ICONS RoleIcons @Collection of roles and their icons
     ---@field public KEYSTONE_LEVEL_PATTERN table<number, string> @Table over patterns matching keystone levels in strings
     ---@field public PREVIOUS_SEASON_SCORE_RELEVANCE_THRESHOLD number @Threshold that current season must surpass from previous season to be considered better and shown as primary in addon
     ---@field public CUSTOM_ICONS table<string, table<string, CustomIcon>> @Map over custom icons separated by file. Each icon supports a custom metatable for request handling
@@ -160,30 +159,6 @@ do
         [-10] = ns.CUSTOM_ICONS.affixes.FORTIFIED_OFF("TextureMarkup"),
         [9] = ns.CUSTOM_ICONS.affixes.TYRANNICAL_ON("TextureMarkup"),
         [10] = ns.CUSTOM_ICONS.affixes.FORTIFIED_ON("TextureMarkup"),
-    }
-
-    ---@class RoleIcon
-    ---@field full string @The full icon in "|T|t" syntax
-    ---@field partial string @The partial icon in "|T|t" syntax
-
-    ---@class RoleIcons
-    ---@field public dps RoleIcon
-    ---@field public healer RoleIcon
-    ---@field public tank RoleIcon
-
-    ns.ROLE_ICONS = {
-        dps = {
-            full = "|TInterface\\AddOns\\RaiderIO\\icons\\roles:14:14:0:0:64:64:0:18:0:18|t",
-            partial = "|TInterface\\AddOns\\RaiderIO\\icons\\roles:14:14:0:0:64:64:0:18:36:54|t"
-        },
-        healer = {
-            full = "|TInterface\\AddOns\\RaiderIO\\icons\\roles:14:14:0:0:64:64:19:37:0:18|t",
-            partial = "|TInterface\\AddOns\\RaiderIO\\icons\\roles:14:14:0:0:64:64:19:37:36:54|t"
-        },
-        tank = {
-            full = "|TInterface\\AddOns\\RaiderIO\\icons\\roles:14:14:0:0:64:64:38:56:0:18|t",
-            partial = "|TInterface\\AddOns\\RaiderIO\\icons\\roles:14:14:0:0:64:64:38:56:36:54|t"
-        }
     }
 
     ns.KEYSTONE_LEVEL_PATTERN = {
@@ -571,7 +546,6 @@ do
         inverseProfileModifier = false,
         positionProfileAuto = true,
         lockProfile = false,
-        showRoleIcons = true,
         profilePoint = { point = nil, x = 0, y = 0 },
         showMedalsInsteadOfText = false,-- NEW in 9.1.5
     }
@@ -1116,97 +1090,10 @@ do
     local callback = ns:GetModule("Callback") ---@type CallbackModule
     local util = ns:GetModule("Util") ---@type UtilModule
 
-    -- TODO: can this be part of the provider? we can see if we can make a more dynamic system
-    ---@class OrderedRolesItem
-    ---@field public pos1 string @"tank","healer","dps"
-    ---@field public pos2 string @"full","partial"
-    local ORDERED_ROLES = {
-        { },
-        { {"dps","full"}, },
-        { {"dps","full"}, {"healer","full"}, },
-        { {"dps","full"}, {"healer","full"}, {"tank","full"}, },
-        { {"dps","full"}, {"healer","full"}, {"tank","partial"}, },
-        { {"dps","full"}, {"healer","partial"}, },
-        { {"dps","full"}, {"healer","partial"}, {"tank","full"}, },
-        { {"dps","full"}, {"healer","partial"}, {"tank","partial"}, },
-        { {"dps","full"}, {"tank","full"}, },
-        { {"dps","full"}, {"tank","full"}, {"healer","full"}, },
-        { {"dps","full"}, {"tank","full"}, {"healer","partial"}, },
-        { {"dps","full"}, {"tank","partial"}, },
-        { {"dps","full"}, {"tank","partial"}, {"healer","full"}, },
-        { {"dps","full"}, {"tank","partial"}, {"healer","partial"}, },
-        { {"dps","partial"}, },
-        { {"dps","partial"}, {"healer","full"}, },
-        { {"dps","partial"}, {"healer","full"}, {"tank","full"}, },
-        { {"dps","partial"}, {"healer","full"}, {"tank","partial"}, },
-        { {"dps","partial"}, {"healer","partial"}, },
-        { {"dps","partial"}, {"healer","partial"}, {"tank","full"}, },
-        { {"dps","partial"}, {"healer","partial"}, {"tank","partial"}, },
-        { {"dps","partial"}, {"tank","full"}, },
-        { {"dps","partial"}, {"tank","full"}, {"healer","full"}, },
-        { {"dps","partial"}, {"tank","full"}, {"healer","partial"}, },
-        { {"dps","partial"}, {"tank","partial"}, },
-        { {"dps","partial"}, {"tank","partial"}, {"healer","full"}, },
-        { {"dps","partial"}, {"tank","partial"}, {"healer","partial"}, },
-        { {"healer","full"}, },
-        { {"healer","full"}, {"dps","full"}, },
-        { {"healer","full"}, {"dps","full"}, {"tank","full"}, },
-        { {"healer","full"}, {"dps","full"}, {"tank","partial"}, },
-        { {"healer","full"}, {"dps","partial"}, },
-        { {"healer","full"}, {"dps","partial"}, {"tank","full"}, },
-        { {"healer","full"}, {"dps","partial"}, {"tank","partial"}, },
-        { {"healer","full"}, {"tank","full"}, },
-        { {"healer","full"}, {"tank","full"}, {"dps","full"}, },
-        { {"healer","full"}, {"tank","full"}, {"dps","partial"}, },
-        { {"healer","full"}, {"tank","partial"}, },
-        { {"healer","full"}, {"tank","partial"}, {"dps","full"}, },
-        { {"healer","full"}, {"tank","partial"}, {"dps","partial"}, },
-        { {"healer","partial"}, },
-        { {"healer","partial"}, {"dps","full"}, },
-        { {"healer","partial"}, {"dps","full"}, {"tank","full"}, },
-        { {"healer","partial"}, {"dps","full"}, {"tank","partial"}, },
-        { {"healer","partial"}, {"dps","partial"}, },
-        { {"healer","partial"}, {"dps","partial"}, {"tank","full"}, },
-        { {"healer","partial"}, {"dps","partial"}, {"tank","partial"}, },
-        { {"healer","partial"}, {"tank","full"}, },
-        { {"healer","partial"}, {"tank","full"}, {"dps","full"}, },
-        { {"healer","partial"}, {"tank","full"}, {"dps","partial"}, },
-        { {"healer","partial"}, {"tank","partial"}, },
-        { {"healer","partial"}, {"tank","partial"}, {"dps","full"}, },
-        { {"healer","partial"}, {"tank","partial"}, {"dps","partial"}, },
-        { {"tank","full"}, },
-        { {"tank","full"}, {"dps","full"}, },
-        { {"tank","full"}, {"dps","full"}, {"healer","full"}, },
-        { {"tank","full"}, {"dps","full"}, {"healer","partial"}, },
-        { {"tank","full"}, {"dps","partial"}, },
-        { {"tank","full"}, {"dps","partial"}, {"healer","full"}, },
-        { {"tank","full"}, {"dps","partial"}, {"healer","partial"}, },
-        { {"tank","full"}, {"healer","full"}, },
-        { {"tank","full"}, {"healer","full"}, {"dps","full"}, },
-        { {"tank","full"}, {"healer","full"}, {"dps","partial"}, },
-        { {"tank","full"}, {"healer","partial"}, },
-        { {"tank","full"}, {"healer","partial"}, {"dps","full"}, },
-        { {"tank","full"}, {"healer","partial"}, {"dps","partial"}, },
-        { {"tank","partial"}, },
-        { {"tank","partial"}, {"dps","full"}, },
-        { {"tank","partial"}, {"dps","full"}, {"healer","full"}, },
-        { {"tank","partial"}, {"dps","full"}, {"healer","partial"}, },
-        { {"tank","partial"}, {"dps","partial"}, },
-        { {"tank","partial"}, {"dps","partial"}, {"healer","full"}, },
-        { {"tank","partial"}, {"dps","partial"}, {"healer","partial"}, },
-        { {"tank","partial"}, {"healer","full"}, },
-        { {"tank","partial"}, {"healer","full"}, {"dps","full"}, },
-        { {"tank","partial"}, {"healer","full"}, {"dps","partial"}, },
-        { {"tank","partial"}, {"healer","partial"}, },
-        { {"tank","partial"}, {"healer","partial"}, {"dps","full"}, },
-        { {"tank","partial"}, {"healer","partial"}, {"dps","partial"}, },
-    }
-
     ---@class DataProviderMythicKeystoneScore
     ---@field public season number @The previous season number, otherwise nil if current season
     ---@field public score number @The score amount
     ---@field public originalScore number @If set to a number, it means we did override the score but kept a backup of the original here
-    ---@field public roles OrderedRolesItem[] @table of roles associated with the score
 
     ---@class DataProviderMythicKeystoneProfile
     ---@field public hasRenderableData boolean @True if we have any actual data to render in the tooltip without the profile appearing incomplete or empty.
@@ -1215,10 +1102,8 @@ do
     ---@field public isEnhanced boolean|nil @true if client enhanced data (fractionalTime and .dungeonTimes are 1 for timed and 3 for depleted, but when enhanced it's the actual time fraction)
     ---@field public currentScore number
     ---@field public originalCurrentScore number @If set to a number, it means we did override the score but kept a backup of the original here
-    ---@field public currentRoleOrdinalIndex number
     ---@field public previousScore number
     ---@field public previousScoreSeason number
-    ---@field public previousRoleOrdinalIndex number
     ---@field public keystoneFivePlus number
     ---@field public keystoneTenPlus number
     ---@field public keystoneFifteenPlus number
@@ -1431,12 +1316,10 @@ do
         end
         results.mplusCurrent = {
             score = results.currentScore,
-            roles = ORDERED_ROLES[results.currentRoleOrdinalIndex] or ORDERED_ROLES[1]
         }
         results.mplusPrevious = {
             season = results.previousScoreSeason,
             score = results.previousScore,
-            roles = ORDERED_ROLES[results.previousRoleOrdinalIndex] or ORDERED_ROLES[1]
         }
     end
 
@@ -1458,12 +1341,10 @@ do
         local results = {
             currentScore = 0,
             mplusCurrent = {
-                score = 0,
-                roles = {}
+                score = 0
             },
             mplusPrevious = {
-                score = 0,
-                roles = {}
+                score = 0
             },
             fortifiedDungeons = {},
             fortifiedDungeonUpgrades = {},
@@ -2000,21 +1881,6 @@ do
         return format(label, format(L.SEASON_LABEL, seasonId or ns.CURRENT_SEASON))
     end
 
-    ---@param data DataProviderMythicKeystoneScore
-    local function GetScoreText(data)
-        local score = data.score
-        if not config:Get("showRoleIcons") then
-            return score
-        end
-        local icons = {}
-        for i = 1, #data.roles do
-            local role = data.roles[i]
-            local k, v = role[1], role[2]
-            icons[i] = ns.ROLE_ICONS[k][v]
-        end
-        return table.concat(icons, "") .. " " .. score
-    end
-
     ---Takes tripples of `Dungeon, Level, Chests` args, returns the best run back.
     ---@return Dungeon?, number, number @`arg1`= the Dungeon, `arg2` = keystone level, `arg3` = chests
     local function GetBestRunOfDungeons(...)
@@ -2222,12 +2088,12 @@ do
                     if showHeader then
                         if headlineMode == ns.HEADLINE_MODE.BEST_SEASON then
                             if ns.PREVIOUS_SEASON_SCORE_RELEVANCE_THRESHOLD * keystoneProfile.mplusPrevious.score > keystoneProfile.mplusCurrent.score then
-                                tooltip:AddDoubleLine(GetSeasonLabel(L.RAIDERIO_MP_BEST_SCORE, keystoneProfile.mplusPrevious.season), GetScoreText(keystoneProfile.mplusPrevious), 1, 0.85, 0, util:GetScoreColor(keystoneProfile.mplusPrevious.score))
+                                tooltip:AddDoubleLine(GetSeasonLabel(L.RAIDERIO_MP_BEST_SCORE, keystoneProfile.mplusPrevious.season), keystoneProfile.mplusPrevious.score, 1, 0.85, 0, util:GetScoreColor(keystoneProfile.mplusPrevious.score))
                                 if keystoneProfile.mplusCurrent.score > 0 then
-                                    tooltip:AddDoubleLine(GetSeasonLabel(L.CURRENT_SCORE), GetScoreText(keystoneProfile.mplusCurrent), 1, 1, 1, util:GetScoreColor(keystoneProfile.mplusCurrent.score))
+                                    tooltip:AddDoubleLine(GetSeasonLabel(L.CURRENT_SCORE), keystoneProfile.mplusCurrent.score, 1, 1, 1, util:GetScoreColor(keystoneProfile.mplusCurrent.score))
                                 end
                             else
-                                tooltip:AddDoubleLine(GetSeasonLabel(L.RAIDERIO_MP_SCORE), GetScoreText(keystoneProfile.mplusCurrent), 1, 0.85, 0, util:GetScoreColor(keystoneProfile.mplusCurrent.score))
+                                tooltip:AddDoubleLine(GetSeasonLabel(L.RAIDERIO_MP_SCORE), keystoneProfile.mplusCurrent.score, 1, 0.85, 0, util:GetScoreColor(keystoneProfile.mplusCurrent.score))
                             end
                         elseif headlineMode == ns.HEADLINE_MODE.BEST_RUN then
                             local r, g, b = 1, 0.85, 0
@@ -2235,17 +2101,17 @@ do
                                 r, g, b = 1, 1, 1
                             end
                             if keystoneProfile.mplusCurrent.score > 0 then
-                                tooltip:AddDoubleLine(GetSeasonLabel(L.CURRENT_SCORE), GetScoreText(keystoneProfile.mplusCurrent), r, g, b, util:GetScoreColor(keystoneProfile.mplusCurrent.score))
+                                tooltip:AddDoubleLine(GetSeasonLabel(L.CURRENT_SCORE), keystoneProfile.mplusCurrent.score, r, g, b, util:GetScoreColor(keystoneProfile.mplusCurrent.score))
                             end
                             if ns.PREVIOUS_SEASON_SCORE_RELEVANCE_THRESHOLD * keystoneProfile.mplusPrevious.score > keystoneProfile.mplusCurrent.score then
-                                tooltip:AddDoubleLine(GetSeasonLabel(L.PREVIOUS_SCORE, keystoneProfile.mplusPrevious.season), GetScoreText(keystoneProfile.mplusPrevious), r, g, b, util:GetScoreColor(keystoneProfile.mplusPrevious.score))
+                                tooltip:AddDoubleLine(GetSeasonLabel(L.PREVIOUS_SCORE, keystoneProfile.mplusPrevious.season), keystoneProfile.mplusPrevious.score, r, g, b, util:GetScoreColor(keystoneProfile.mplusPrevious.score))
                             end
                         else -- if headlineMode == ns.HEADLINE_MODE.CURRENT_SEASON then
                             if keystoneProfile.mplusCurrent.score > 0 or keystoneProfile.mplusPrevious.score == 0 then
-                                tooltip:AddDoubleLine(GetSeasonLabel(L.RAIDERIO_MP_SCORE), GetScoreText(keystoneProfile.mplusCurrent), 1, 0.85, 0, util:GetScoreColor(keystoneProfile.mplusCurrent.score))
+                                tooltip:AddDoubleLine(GetSeasonLabel(L.RAIDERIO_MP_SCORE), keystoneProfile.mplusCurrent.score, 1, 0.85, 0, util:GetScoreColor(keystoneProfile.mplusCurrent.score))
                             end
                             if keystoneProfile.mplusPrevious.score > 0 then
-                                tooltip:AddDoubleLine(GetSeasonLabel(L.PREVIOUS_SCORE, keystoneProfile.mplusPrevious.season), GetScoreText(keystoneProfile.mplusPrevious), 1, 1, 1, util:GetScoreColor(keystoneProfile.mplusPrevious.score))
+                                tooltip:AddDoubleLine(GetSeasonLabel(L.PREVIOUS_SCORE, keystoneProfile.mplusPrevious.season), keystoneProfile.mplusPrevious.score, 1, 1, 1, util:GetScoreColor(keystoneProfile.mplusPrevious.score))
                             end
                         end
                     end
@@ -3886,7 +3752,6 @@ do
 
             configOptions:CreatePadding()
             configOptions:CreateHeadline(L.GENERAL_TOOLTIP_OPTIONS)
-            configOptions:CreateOptionToggle(L.SHOW_ROLE_ICONS, L.SHOW_ROLE_ICONS_DESC, "showRoleIcons")
             configOptions:CreateOptionToggle(L.ENABLE_NO_SCORE_COLORS, L.ENABLE_NO_SCORE_COLORS_DESC, "disableScoreColors")
             -- configOptions:CreateOptionToggle(L.SHOW_CHESTS_AS_MEDALS, L.SHOW_CHESTS_AS_MEDALS_DESC, "showMedalsInsteadOfText")
             configOptions:CreateOptionToggle(L.SHOW_KEYSTONE_INFO, L.SHOW_KEYSTONE_INFO_DESC, "enableKeystoneTooltips")
