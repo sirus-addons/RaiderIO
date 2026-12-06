@@ -3742,7 +3742,7 @@ do
             configParentFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
 
             -- add widgets
-            local header = configOptions:CreateHeadline(L.RAIDERIO_MYTHIC_OPTIONS .. "\nVersion: " .. tostring(GetAddOnMetadata(addonName, "Version")), configHeaderFrame)
+            local header = configOptions:CreateHeadline(L.RAIDERIO_MYTHIC_OPTIONS .. "\n" .. GAME_VERSION_LABEL .. ": " .. tostring(GetAddOnMetadata(addonName, "Version")), configHeaderFrame)
             header.text:SetFont(header.text:GetFont(), 16, "OUTLINE")
 
             configOptions:CreateHeadline(L.CHOOSE_HEADLINE_HEADER)

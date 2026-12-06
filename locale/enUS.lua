@@ -19,8 +19,6 @@ L.SHOW_IN_WHO_UI_DESC = "Show Mythic+ Score when you mouseover in the Who result
 L.GENERAL_TOOLTIP_OPTIONS = "General Tooltip Options"
 L.ENABLE_NO_SCORE_COLORS = "Disable All Mythic+ Score Colors"
 L.ENABLE_NO_SCORE_COLORS_DESC = "Disables colorization of scores. All scores will be shown as white."
-L.SHOW_CHESTS_AS_MEDALS = "Show Mythic+ Medal Icons"
-L.SHOW_CHESTS_AS_MEDALS_DESC = "Shows keystone medals earned as icons instead of the plus (+) signs."
 L.SHOW_SCORE_IN_COMBAT = "Show Raider.IO Tooltip Info in Combat"
 L.SHOW_SCORE_IN_COMBAT_DESC = "Disable to minimize performance impact while hovering players during combat."
 L.SHOW_SCORE_WITH_MODIFIER = "Show Raider.IO Tooltip Info with Modifier"
@@ -76,6 +74,5 @@ L.SHOW_BEST_RUN_DESC = "Show the player's best Mythic+ run from the current seas
 L.SEASON_LABEL = "S%d"
 L.USE_ENGLISH_ABBREVIATION = "Force English Abbreviations for Dungeons"
 L.USE_ENGLISH_ABBREVIATION_DESC = "When set, this will overrides the abbreviations used for dungeons to be the English versions, rather than your current language."
-L.CANCEL = "Cancel"
 
 ns.L = L
