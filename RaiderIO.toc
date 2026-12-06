@@ -1,9 +1,9 @@
 ## Interface: 30300
-## Title: Raider.IO Mythic Plus
+## Title: Raider.IO
+## Author: Sirus
+## Version: 1.0.0
 ## Notes: Shows Mythic+ score and best runs in tooltips.
-## Title-ruRU: Raider.IO Эпохальный+
 ## Notes-ruRU: Рейтинг Эпохального+ и лучшие ключи в подсказках
-## Author: Vladinator (Vladinator-TarrenMill), Aspyr (Aspyrox-Skullcrusher) and Isak (Isak-Sargeras)
-## Version: 9.2.5
 ## SavedVariables: RaiderIO_Config
+
 core.xml
