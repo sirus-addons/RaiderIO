@@ -1,9 +1,0 @@
-## Interface: 30300
-## Title: Raider.IO
-## Author: Sirus
-## Version: 1.0.0
-## Notes: Shows Mythic+ score and best runs in tooltips.
-## Notes-ruRU: Рейтинг Эпохального+ и лучшие ключи в подсказках
-## SavedVariables: RaiderIO_Config
-
-core.xml

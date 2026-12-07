@@ -1,4 +1,5 @@
-db/db_*lookup.lua binary linguist-generated=true
-db/db_*characters.lua binary linguist-generated=true
+* -text
+RaiderIO/db/db_*lookup.lua binary linguist-generated=true
+RaiderIO/db/db_*characters.lua binary linguist-generated=true
 
 *.blp binary

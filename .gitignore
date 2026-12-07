@@ -36,3 +36,7 @@ nppBackup/
 
 # Misc
 *.ignore
+
+.vscode/
+*.zip
+desktop.ini
