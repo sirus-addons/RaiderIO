@@ -2,7 +2,7 @@ local addonName = ... ---@type string @The name of the addon.
 local ns = select(2, ...) ---@type ns @The addon namespace.
 local L = ns.L
 
-local GetNormalizedRealmName = GetNormalizedRealmName or function() return (GetRealmName():gsub("[%s%-]", "")) end
+local GetNormalizedRealmName = GetNormalizedRealmName or function() return (GetRealmName():gsub("[ \r\n\t%-]", "")) end
 local UnitNameUnmodified = UnitNameUnmodified or UnitName
 
 local arshift = bit.arshift
@@ -42,12 +42,12 @@ do
     end
 
     ns.EXPANSION = GetExpansionLevel()
-    ns.MAX_LEVEL = MAX_PLAYER_LEVEL_TABLE[ns.EXPANSION]
+    ns.MAX_LEVEL = MAX_PLAYER_LEVEL_TABLE and MAX_PLAYER_LEVEL_TABLE[ns.EXPANSION] or MAX_PLAYER_LEVEL or 80
     ns.FACTION_TO_ID = {Alliance = 1, Horde = 2, Neutral = 3}
     ns.PLAYER_REGION = "eu"
     ns.PLAYER_FACTION = nil
     ns.PLAYER_FACTION_TEXT = nil
-    ns.CURRENT_SEASON = 1
+    ns.CURRENT_SEASON = C_MythicPlus.GetCurrentSeason()
 
     ns.HEADLINE_MODE = {
         CURRENT_SEASON = 0,
@@ -558,7 +558,7 @@ do
     }
 
     -- the global saved variables table used when setting up fresh installations
-    RaiderIO_Config = setmetatable({}, fallbackMetatable)
+    RaiderIO_Config = setmetatable(type(RaiderIO_Config) == "table" and RaiderIO_Config or {}, fallbackMetatable)
 
     local function OnPlayerLogin()
         if type(RaiderIO_Config) ~= "table" then
@@ -690,9 +690,10 @@ do
 
     ---@return Dungeon|nil
     function util:GetDungeonByMapName(name)
+        if not name or name == "" then return end
         for i = 1, #DUNGEONS do
             local dungeon = DUNGEONS[i]
-            if C_ChallengeMode.GetMapUIInfo(dungeon.keystone_instance) == name then
+            if dungeon.name == name or C_ChallengeMode.GetMapUIInfo(dungeon.keystone_instance) == name then
                 return dungeon
             end
         end
@@ -726,7 +727,7 @@ do
             return
         end
         local currentOwner = object:GetOwner()
-        if not currentOwner then
+        if not currentOwner or currentOwner ~= owner or not object:IsShown() then
             object:SetOwner(owner, anchor, offsetX, offsetY)
             return true, false, true
         end
@@ -913,7 +914,7 @@ do
             temp.dungeon = util:GetDungeonByLFDActivityID(activityInfo.activityID)
             temp.hosting = true
         end
-        local applications = C_LFGList.GetApplications()
+        local applications = C_LFGList.GetApplications() or {}
         for _, resultID in ipairs(applications) do
             local searchResultInfo = C_LFGList.GetSearchResultInfo(resultID)
             if searchResultInfo and searchResultInfo.activityID and not searchResultInfo.isDelisted then
@@ -943,7 +944,14 @@ do
         if instanceType ~= "party" then
             return
         end
-        return util:GetDungeonByInstanceMapID(GetCurrentMapAreaID() - 1)
+        local activeMap = C_ChallengeMode.GetActiveChallengeMapID()
+        local active = activeMap and util:GetDungeonByKeystoneID(activeMap)
+        if active then return active end
+        local id = C_Map.GetBestMapForUnit("player")
+        if not id and not (WorldMapFrame and WorldMapFrame:IsVisible()) then id = GetCurrentMapAreaID() end
+        if id and id > 0 then
+            return util:GetDungeonByInstanceMapID(id) or util:GetDungeonByInstanceMapID(id - 1)
+        end
     end
 
     function util:GetLFDStatusForCurrentActivity(activityID)
@@ -974,40 +982,32 @@ do
         if not config:IsEnabled() or not score or score == 0 or config:Get("disableScoreColors") then
             return 1, 1, 1
         end
-        return C_ChallengeMode.GetDungeonScoreRarityColor(score):GetRGB()
+        local color = C_ChallengeMode.GetDungeonScoreRarityColor(score)
+        if color and color.GetRGB then return color:GetRGB() end
+        return 1, 1, 1
     end
 
     ---@type table<string, string|number>
-    local MEDAL_TEXTURE = {
-        none = 982414,
-        none2 = 982414,
-        bronze = 627120,
-        bronze2 = 627121,
-        silver = 627125,
-        silver2 = 607862,
-        gold = 627122,
-        gold2 = 607858,
-        plat = 627123,
-        plat2 = 627124,
-    }
+    local medals = {}
+    local textures = CHALLENGE_MEDAL_TEXTURES_SMALL or CHALLENGE_MEDAL_TEXTURES
+    if textures then
+        for i = 1, 4 do
+            local texture = textures[i]
+            if texture then
+                medals[i] = CreateTextureMarkup(texture, 16, 16, 13, 13, 0, 1, 0, 1, 0, 0)
+            end
+        end
+    end
 
-    for k, v in pairs(MEDAL_TEXTURE) do
-        MEDAL_TEXTURE[k] = CreateTextureMarkup(v, 64, 64, 10, 10, 20/64, (20+22)/64, 20/64, (20+22)/64, -2, 0) -- 20 left/top and 22 width/height looks pretty good
+    function util:GetUpgradeMedal(chests)
+        return chests and chests > 0 and medals[math.min(chests, 4)] or nil
     end
 
     ---@param chests number @the amount of chests/upgrades at the end of the keystone run. returns a string containing stars representing each chest/upgrade.
     function util:GetNumChests(chests, isInactive)
-        if config:Get("showMedalsInsteadOfText") then -- TODO: isInactive
-            if not chests or chests < 1 then
-                return MEDAL_TEXTURE.none
-            elseif chests > 3 then
-                return MEDAL_TEXTURE.plat
-            elseif chests > 2 then
-                return MEDAL_TEXTURE.gold
-            elseif chests > 1 then
-                return MEDAL_TEXTURE.silver
-            end
-            return MEDAL_TEXTURE.bronze
+        if config:Get("showMedalsInsteadOfText") then
+            local medal = self:GetUpgradeMedal(chests)
+            if medal then return medal end
         end
         if not chests or chests < 1 then
             return ""
@@ -1039,6 +1039,7 @@ do
     ---@param weekOffset? number @optional weekly offset. set this to 1 for next week affixes.
     ---@return number, string @`affixID`, `affixInternal`
     function util:GetWeeklyAffix(weekOffset)
+        if not weekOffset and ns.ACTIVE_AFFIX then return ns.ACTIVE_AFFIX, ns.KEYSTONE_AFFIX_INTERNAL[ns.ACTIVE_AFFIX] end
         local timestamp = (time() - util:GetTimeZoneOffset()) + 604800 * (weekOffset or 0)
         local diff = difftime(timestamp, ns.WEEKLY_RESET_TIME)
         local index = floor(diff / 604800) % #ns.KEYSTONE_AFFIX_SCHEDULE + 1
@@ -1063,7 +1064,7 @@ do
     function util:GetTooltipTextWidth(text)
         TOOLTIP_TEXT_FONTSTRING:SetText(text)
         TOOLTIP_TEXT_FONTSTRING:Show()
-        local width = TOOLTIP_TEXT_FONTSTRING:GetUnboundedStringWidth()
+        local width = TOOLTIP_TEXT_FONTSTRING.GetUnboundedStringWidth and TOOLTIP_TEXT_FONTSTRING:GetUnboundedStringWidth() or TOOLTIP_TEXT_FONTSTRING:GetStringWidth()
         TOOLTIP_TEXT_FONTSTRING:Hide()
         return width or 0
     end
@@ -1076,7 +1077,9 @@ do
             return ""
         end
         local texture = "|TInterface\\Common\\spacer:%d:%d:0:0:64:64:0:1:0:1|t"
-        return format(texture, height or 1, width * 100 / util:GetTooltipTextWidth(format(texture, 1, 100)) + 0.5)
+        local measured = util:GetTooltipTextWidth(format(texture, 1, 100))
+        if measured <= 0 then return "" end
+        return format(texture, height or 1, width * 100 / measured + 0.5)
     end
 
 end
@@ -1160,31 +1163,7 @@ do
         return a.sortOrder < b.sortOrder
     end
 
-    ---@param results DataProviderMythicKeystoneProfile
-    local function ApplyWeeklyAffixWrapper(results)
-        local dynamicKeys = {
-            dungeons = true,
-            dungeonUpgrades = true,
-            dungeonTimes = true,
-            maxDungeonIndex = true,
-            maxDungeonLevel = true,
-            maxDungeon = true,
-        }
-        setmetatable(results, {
-            __metatable = false,
-            __index = function(self, key)
-                if not dynamicKeys[key] then
-                    return
-                end
-                local _, weeklyAffixInternal = util:GetWeeklyAffix()
-                local destKey = key:sub(1, 1):upper() .. key:sub(2)
-                return self[weeklyAffixInternal .. destKey]
-            end,
-        })
-    end
-
-    ---@param results DataProviderMythicKeystoneProfile
-    local function ApplySortedDungeonsForAffix(results, weeklyAffixInternal)
+    local function ApplySortedDungeonsForAffix(results)
         ---@param sortedDungeon SortedDungeon
         local function getSortOrderForAffix(sortedDungeon, weeklyAffixInternal)
             local index = sortedDungeon.dungeon.index
@@ -1216,13 +1195,12 @@ do
             __metatable = false,
             __index = function(self, key)
                 local index = self.dungeon.index
-                local _, weeklyAffixInternal = util:GetWeeklyAffix()
                 if key == "level" then
-                    return results[weeklyAffixInternal .. "Dungeons"][index]
+                    return results.dungeons[index]
                 elseif key == "chests" then
-                    return results[weeklyAffixInternal .. "DungeonUpgrades"][index]
+                    return results.dungeonUpgrades[index]
                 elseif key == "fractionalTime" then
-                    return results[weeklyAffixInternal .. "DungeonTimes"][index]
+                    return results.dungeonTimes[index]
                 elseif key == "fortifiedLevel" then
                     return results.fortifiedDungeons[index]
                 elseif key == "fortifiedChests" then
@@ -1236,11 +1214,7 @@ do
                 elseif key == "tyrannicalFractionalTime" then
                     return results.tyrannicalDungeonTimes[index]
                 elseif key == "sortOrder" then
-                    return getSortOrder(self, weeklyAffixInternal, weeklyAffixInternal == "fortified" and "tyrannical" or "fortified")
-                -- elseif key == "sortOrder1" then
-                --     return getSortOrder(self, weeklyAffixInternal, weeklyAffixInternal == "fortified" and "tyrannical" or "fortified", 1)
-                -- elseif key == "sortOrder2" then
-                --     return getSortOrder(self, weeklyAffixInternal == "fortified" and "tyrannical" or "fortified", weeklyAffixInternal, 2)
+                    return format("%02d-%02d-%s", 99 - results.dungeons[index], 99 - results.dungeonUpgrades[index], self.dungeon.shortNameLocale)
                 elseif key == "fortifiedSortOrder" then
                     return getSortOrder(self, "fortified", "tyrannical")
                 -- elseif key == "fortifiedSortOrder1" then
@@ -1257,28 +1231,8 @@ do
             end,
         }
         results.sortedDungeons = {}
-        local dungeonKey = "dungeons"
-        local dungeonUpgradeKey = "dungeonUpgrades"
-        local dungeonTimeKey = "dungeonTimes"
-        if weeklyAffixInternal then
-            dungeonKey = weeklyAffixInternal .. "Dungeons"
-            dungeonUpgradeKey = weeklyAffixInternal .. "DungeonUpgrades"
-            dungeonTimeKey = weeklyAffixInternal .. "DungeonTimes"
-        end
         for i = 1, #DUNGEONS do
-            local dungeon = DUNGEONS[i]
-            if weeklyAffixInternal then
-                results.sortedDungeons[i] = setmetatable({
-                    dungeon = dungeon,
-                    level = results[dungeonKey][i],
-                    chests = results[dungeonUpgradeKey][dungeon.index],
-                    fractionalTime = results[dungeonTimeKey][dungeon.index],
-                }, sortedDungeonMetatable)
-            else
-                results.sortedDungeons[i] = setmetatable({
-                    dungeon = dungeon,
-                }, sortedDungeonMetatable)
-            end
+            results.sortedDungeons[i] = setmetatable({ dungeon = DUNGEONS[i] }, sortedDungeonMetatable)
         end
         table.sort(results.sortedDungeons, SortDungeons)
     end
@@ -1346,6 +1300,13 @@ do
             mplusPrevious = {
                 score = 0
             },
+            dungeons = {},
+            dungeonUpgrades = {},
+            dungeonTimes = {},
+            bestRuns = {},
+            maxDungeonIndex = 1,
+            maxDungeonLevel = 0,
+            maxDungeonUpgrades = 0,
             fortifiedDungeons = {},
             fortifiedDungeonUpgrades = {},
             fortifiedDungeonTimes = {},
@@ -1362,8 +1323,10 @@ do
             tyrannicalMaxDungeonUpgrades = 0,
             sortedMilestones = {}
         }
-        ApplyWeeklyAffixWrapper(results)
         for i = 1, #DUNGEONS do
+            results.dungeons[i] = 0
+            results.dungeonUpgrades[i] = 0
+            results.dungeonTimes[i] = 999
             results.fortifiedDungeons[i] = 0
             results.fortifiedDungeonUpgrades[i] = 0
             results.fortifiedDungeonTimes[i] = 999
@@ -1373,6 +1336,53 @@ do
         end
         ApplySortedDungeonsForAffix(results)
         return results
+    end
+
+    local function BetterRun(run, best, compareScore)
+        if not best then return true end
+        if compareScore and run.mapScore ~= best.mapScore then return run.mapScore > best.mapScore end
+        if run.finishedSuccess ~= best.finishedSuccess then return run.finishedSuccess end
+        if run.bestRunLevel ~= best.bestRunLevel then return run.bestRunLevel > best.bestRunLevel end
+        if run.chests ~= best.chests then return run.chests > best.chests end
+        if run.fraction ~= best.fraction then return run.fraction < best.fraction end
+        if run.challengeModeID ~= best.challengeModeID then return false end
+        if run.mapScore ~= best.mapScore then return run.mapScore > best.mapScore end
+        return #run.affixIDs > #best.affixIDs
+    end
+
+    local function ApplyRun(profile, run)
+        local dungeon = util:GetDungeonByKeystoneID(run.challengeModeID)
+        if not dungeon then return end
+        local i, level, timers = dungeon.index, run.bestRunLevel, dungeon.timers
+        local duration = run.bestRunDurationMS / 1000
+        local chests = run.finishedSuccess and (duration <= timers[1] and 3 or duration <= timers[2] and 2 or 1) or 0
+        local fraction = duration / timers[3]
+        run.chests, run.fraction = chests, fraction
+        if BetterRun(run, profile.bestRuns[i], true) then
+            profile.bestRuns[i] = run
+            profile.dungeons[i], profile.dungeonUpgrades[i], profile.dungeonTimes[i] = level, chests, fraction
+        end
+        if chests > 0 and BetterRun(run, profile.maxRun) then
+            profile.maxRun, profile.maxDungeon, profile.maxDungeonIndex = run, dungeon, i
+            profile.maxDungeonLevel, profile.maxDungeonUpgrades = level, chests
+        end
+        profile.hasOverrideDungeonRuns = true
+        local affix = run.fortified and "fortified" or run.tyrannical and "tyrannical"
+        if not affix then return end
+        local levels = profile[affix .. "Dungeons"]
+        local upgrades = profile[affix .. "DungeonUpgrades"]
+        local times = profile[affix .. "DungeonTimes"]
+        if level > levels[i] or level == levels[i] and (chests > upgrades[i] or chests == upgrades[i] and fraction < times[i]) then
+            levels[i], upgrades[i], times[i] = level, chests, fraction
+        end
+        local best = profile[affix .. "MaxRun"]
+        if chests > 0 and BetterRun(run, best) then
+            profile[affix .. "MaxRun"] = run
+            profile[affix .. "MaxDungeon"] = dungeon
+            profile[affix .. "MaxDungeonLevel"] = level
+            profile[affix .. "MaxDungeonIndex"] = i
+            profile[affix .. "MaxDungeonUpgrades"] = chests
+        end
     end
 
     ---@class BlizzardKeystoneAffixInfo
@@ -1396,19 +1406,28 @@ do
     ---@param realm string @Realm name
     ---@param overallScore number @BIO score directly from the game.
     ---@param keystoneRuns? BlizzardKeystoneRun[] @BIO runs directly from the game.
-    function provider:OverrideProfile(name, realm, overallScore, keystoneRuns)
-        if type(name) ~= "string" or type(realm) ~= "string" or (type(overallScore) ~= "number" and type(keystoneRuns) ~= "table") then
+    function provider:OverrideProfile(name, realm, overallScore, keystoneRuns, complete)
+        if type(name) ~= "string" or name == "" or type(realm) ~= "string" or (type(overallScore) ~= "number" and type(keystoneRuns) ~= "table") then
             return
         end
         local region = ns.PLAYER_REGION
         local guid = region .. " " .. realm .. " " .. name
         local cache = provider:GetProfile(name, realm, region)
         local mythicKeystoneProfile
-        if cache and cache.success and cache.mythicKeystoneProfile and cache.mythicKeystoneProfile.hasRenderableData then
+        if not complete and cache and cache.success and cache.mythicKeystoneProfile and cache.mythicKeystoneProfile.hasRenderableData then
             mythicKeystoneProfile = cache.mythicKeystoneProfile
         end
         if not mythicKeystoneProfile then
             mythicKeystoneProfile = CreateEmptyMythicKeystoneData()
+            local previous = cache and cache.mythicKeystoneProfile
+            if previous then
+                if type(overallScore) ~= "number" or overallScore <= 0 then overallScore = previous.currentScore end
+                mythicKeystoneProfile.numRuns = previous.numRuns
+                mythicKeystoneProfile.timedRuns = previous.timedRuns
+                mythicKeystoneProfile.mplusPrevious.score = previous.mplusPrevious.score
+                mythicKeystoneProfile.mplusPrevious.season = previous.mplusPrevious.season
+                mythicKeystoneProfile.hasRenderableData = previous.numRuns and previous.numRuns > 0 or previous.mplusPrevious.score > 0
+            end
         end
         if type(overallScore) == "number" and overallScore > 0 and overallScore > mythicKeystoneProfile.currentScore then
             if not mythicKeystoneProfile.hasOverrideScore then
@@ -1420,88 +1439,8 @@ do
             mythicKeystoneProfile.mplusCurrent.score = overallScore
         end
         if type(keystoneRuns) == "table" and keystoneRuns[1] then
-            local isPlayer = util:IsUnitPlayer(name, realm)
-            local _, realWeeklyAffixInternal = util:GetWeeklyAffix()
-            local weeklyAffixInternals = { realWeeklyAffixInternal }
-            if isPlayer then
-                weeklyAffixInternals[1] = "fortified"
-                weeklyAffixInternals[2] = "tyrannical"
-            end
-            for _, weeklyAffixInternal in pairs(weeklyAffixInternals) do
-                local weekDungeons = mythicKeystoneProfile[weeklyAffixInternal .. "Dungeons"]
-                local weekDungeonUpgrades = mythicKeystoneProfile[weeklyAffixInternal .. "DungeonUpgrades"]
-                local weekDungeonTimes = mythicKeystoneProfile[weeklyAffixInternal .. "DungeonTimes"]
-                local maxDungeonIndex = 0
-                -- local maxDungeonTime = 999
-                -- local maxDungeonScore = 0
-                local maxDungeonLevel = 0
-                local maxDungeonUpgrades = 0
-                local maxDungeonRunTimer = 2
-                local needsMaxDungeonUpgrade
-                for i = 1, #keystoneRuns do
-                    local run = keystoneRuns[i]
-                    local runAffixData = run[weeklyAffixInternal] ---@type BlizzardKeystoneAffixInfo
-                    local dungeonIndex
-                    local dungeon
-                    for j = 1, #DUNGEONS do
-                        dungeon = DUNGEONS[j]
-                        if dungeon.keystone_instance == run.challengeModeID then
-                            dungeonIndex = j
-                            break
-                        end
-                        dungeon = nil
-                    end
-                    if dungeonIndex and (not isPlayer or runAffixData) then
-                        local runBestRunLevel = run.bestRunLevel
-                        local runBestRunDurationMS = run.bestRunDurationMS
-                        local runFinishedSuccess = run.finishedSuccess
-                        -- local runMapScore = run.mapScore
-                        if runAffixData then
-                            runBestRunLevel = runAffixData.level
-                            runBestRunDurationMS = runAffixData.durationSec * 1000
-                            runFinishedSuccess = not runAffixData.overTime
-                        end
-                        if dungeonIndex and weekDungeons[dungeonIndex] <= runBestRunLevel then
-                            mythicKeystoneProfile.hasOverrideDungeonRuns = true
-                            local _, _, dungeonTimeLimit = C_ChallengeMode.GetMapUIInfo(run.challengeModeID)
-                            local goldTimeLimit, silverTimeLimit, bronzeTimeLimit = -1, -1, dungeonTimeLimit
-                            if dungeon and dungeon.timers then
-                                goldTimeLimit, silverTimeLimit, bronzeTimeLimit = dungeon.timers[1], dungeon.timers[2], dungeonTimeLimit or dungeon.timers[3] -- TODO: always prefer the game data time limit for bronze or the addons time limit?
-                            end
-                            local runSeconds = runBestRunDurationMS / 1000
-                            local runNumUpgrades = 0
-                            if runFinishedSuccess then
-                                runNumUpgrades = 1
-                                if runSeconds <= goldTimeLimit then
-                                    runNumUpgrades = 3
-                                elseif runSeconds <= silverTimeLimit then
-                                    runNumUpgrades = 2
-                                end
-                            end
-                            local runTimerAsFraction = runSeconds / (dungeonTimeLimit and dungeonTimeLimit > 0 and dungeonTimeLimit or 1) -- convert game timer to a fraction (1 or below is timed, above is depleted)
-                            local fractionalTime = runFinishedSuccess and (mythicKeystoneProfile.isEnhanced and runTimerAsFraction or (3 - runNumUpgrades)) or 3 -- the data here depends if we are using client enhanced data or not
-                            needsMaxDungeonUpgrade = true
-                            weekDungeons[dungeonIndex] = runBestRunLevel
-                            weekDungeonUpgrades[dungeonIndex] = runNumUpgrades
-                            weekDungeonTimes[dungeonIndex] = fractionalTime
-                            -- if runNumUpgrades > 0 and (runMapScore > maxDungeonScore or (runMapScore == maxDungeonScore and fractionalTime < maxDungeonTime)) then
-                            if runNumUpgrades > 0 and (runBestRunLevel > maxDungeonLevel or (runBestRunLevel == maxDungeonLevel and runTimerAsFraction < maxDungeonRunTimer)) then
-                                maxDungeonIndex = dungeonIndex
-                                -- maxDungeonTime = fractionalTime
-                                -- maxDungeonScore = runMapScore
-                                maxDungeonLevel = runBestRunLevel
-                                maxDungeonUpgrades = runNumUpgrades
-                                maxDungeonRunTimer = runTimerAsFraction
-                            end
-                        end
-                    end
-                end
-                if needsMaxDungeonUpgrade then
-                    mythicKeystoneProfile[weeklyAffixInternal .. "MaxDungeon"] = DUNGEONS[maxDungeonIndex]
-                    mythicKeystoneProfile[weeklyAffixInternal .. "MaxDungeonLevel"] = maxDungeonLevel
-                    mythicKeystoneProfile[weeklyAffixInternal .. "MaxDungeonIndex"] = maxDungeonIndex
-                    mythicKeystoneProfile[weeklyAffixInternal .. "MaxDungeonUpgrades"] = maxDungeonUpgrades
-                end
+            for _, run in ipairs(keystoneRuns) do
+                ApplyRun(mythicKeystoneProfile, run)
             end
             table.sort(mythicKeystoneProfile.sortedDungeons, SortDungeons)
         end
@@ -1522,44 +1461,101 @@ do
         return cache
     end
 
-    function provider:CreateKeystoneRun(mapID, level, durationSec, mapScore, finishedSuccess)
-        local affixInfo = { level = level, score = mapScore, overTime = not finishedSuccess, durationSec = durationSec }
-        return {
+    function provider:CreateKeystoneRun(mapID, level, durationSec, mapScore, finishedSuccess, affixIDs)
+        local run = {
             challengeModeID = mapID,
             bestRunLevel = level,
             bestRunDurationMS = durationSec * 1000,
             finishedSuccess = finishedSuccess,
-            mapScore = mapScore,
-            fortified = affixInfo,
-            tyrannical = affixInfo,
+            mapScore = tonumber(mapScore) or 0,
+            affixIDs = {},
         }
+        local seen, category = {}
+        if type(affixIDs) == "table" then
+            for _, id in ipairs(affixIDs) do
+                if type(id) == "number" and id > 0 and not seen[id] then
+                    seen[id] = true
+                    run.affixIDs[#run.affixIDs + 1] = id
+                    local affix = ns.KEYSTONE_AFFIX_INTERNAL[id]
+                    if affix then
+                        if category then category = false else category = affix end
+                    end
+                end
+            end
+        end
+        if category then
+            run[category] = { level = level, score = run.mapScore, overTime = not finishedSuccess, durationSec = durationSec }
+        end
+        return run
+    end
+
+    local function CountTimedRuns(numRuns)
+        if not numRuns or numRuns <= 0 or not C_MythicPlus.GetRunHistory then return end
+        local history = C_MythicPlus.GetRunHistory(true, true)
+        if not history or #history ~= numRuns then return end
+        local timed = 0
+        for _, run in ipairs(history) do
+            if type(run.completed) ~= "boolean" then return end
+            if run.completed then timed = timed + 1 end
+        end
+        return timed
+    end
+
+    local function ValidRun(run)
+        return type(run) == "table" and type(run.level) == "number" and run.level > 0 and type(run.durationSec) == "number" and run.durationSec > 0
     end
 
     function provider:OverridePlayerProfile()
         local runs = {}
         for _, dungeon in ipairs(DUNGEONS) do
             local intimeInfo, overtimeInfo = C_MythicPlus.GetSeasonBestForMap(dungeon.keystone_instance)
-            local bestInfo = intimeInfo
-            if overtimeInfo and (not bestInfo or overtimeInfo.dungeonScore > bestInfo.dungeonScore) then
-                bestInfo = overtimeInfo
+            if ValidRun(intimeInfo) then
+                runs[#runs + 1] = self:CreateKeystoneRun(dungeon.keystone_instance, intimeInfo.level, intimeInfo.durationSec, intimeInfo.dungeonScore, true, intimeInfo.affixIDs)
             end
-            if bestInfo then
-                runs[#runs + 1] = provider:CreateKeystoneRun(dungeon.keystone_instance, bestInfo.level, bestInfo.durationSec, bestInfo.dungeonScore, bestInfo == intimeInfo)
+            if ValidRun(overtimeInfo) and overtimeInfo ~= intimeInfo then
+                runs[#runs + 1] = self:CreateKeystoneRun(dungeon.keystone_instance, overtimeInfo.level, overtimeInfo.durationSec, overtimeInfo.dungeonScore, false, overtimeInfo.affixIDs)
             end
         end
         local name, realm = util:GetNameRealm("player")
         local score, numRuns = C_ChallengeMode.GetOverallDungeonScore()
-        local profile = provider:OverrideProfile(name, realm, score, runs)
+        local profile = self:OverrideProfile(name, realm, score, runs, runs[1] ~= nil)
         if profile then
             local keystoneProfile = profile.mythicKeystoneProfile
             local previousScore, previousSeason = C_MythicPlus.GetSeasonBestMythicRating()
-            keystoneProfile.numRuns = numRuns
-            if previousScore > 0 then
+            if numRuns and numRuns > 0 then
+                local timed = CountTimedRuns(numRuns)
+                if timed or numRuns ~= keystoneProfile.numRuns then keystoneProfile.timedRuns = timed end
+                keystoneProfile.numRuns = numRuns
+                keystoneProfile.hasRenderableData = true
+            end
+            if previousScore and previousScore > 0 and previousSeason and previousSeason > 0 and previousSeason ~= ns.CURRENT_SEASON then
                 keystoneProfile.mplusPrevious.score, keystoneProfile.mplusPrevious.season = previousScore, previousSeason
                 keystoneProfile.hasRenderableData = true
             end
         end
         return profile
+    end
+
+    function provider:GetCachedRuns(name)
+        local runs = {}
+        for _, dungeon in ipairs(DUNGEONS) do
+            local info = C_MythicPlus.GetPlayerStatsForMap(name, dungeon.keystone_instance)
+            if ValidRun(info) then
+                runs[#runs + 1] = self:CreateKeystoneRun(dungeon.keystone_instance, info.level, info.durationSec, info.dungeonScore, info.durationSec <= dungeon.timers[3], info.affixIDs)
+            end
+        end
+        return runs
+    end
+
+    function provider:SyncKnownProfile(fullName, score)
+        local name, realm = util:GetNameRealm(fullName)
+        if not name or name == "" then return end
+        if util:IsUnitPlayer(name, realm) then return self:OverridePlayerProfile() end
+        local runs = realm == ns.PLAYER_REALM and self:GetCachedRuns(name)
+        if type(score) == "number" and score > 0 or runs and runs[1] then
+            return self:OverrideProfile(name, realm, score, runs)
+        end
+        return self:GetProfile(name, realm)
     end
 
     ---@param name string
@@ -1589,13 +1585,40 @@ do
         profileCache[guid] = cache
     end
 
+    local function RefreshSeason(event)
+        local season = C_MythicPlus.GetCurrentSeason()
+        if season and season ~= ns.CURRENT_SEASON then
+            table.wipe(profileCache)
+        elseif event == "PLAYER_ENTERING_WORLD" then
+            for key, entry in pairs(profileCache) do
+                if not entry.success or not entry.mythicKeystoneProfile.hasRenderableData then profileCache[key] = nil end
+            end
+        end
+        ns.CURRENT_SEASON = season or ns.CURRENT_SEASON
+        ns.ACTIVE_AFFIX = nil
+        for _, info in ipairs(C_MythicPlus.GetCurrentAffixes() or {}) do
+            if ns.KEYSTONE_AFFIX_INTERNAL[info.id] then
+                ns.ACTIVE_AFFIX = info.id
+                break
+            end
+        end
+        for _, dungeon in ipairs(DUNGEONS) do
+            local _, _, bronze, silver, gold = C_ChallengeMode.GetMapUIInfo(dungeon.keystone_instance)
+            if gold and gold > 0 and silver and silver >= gold and bronze and bronze >= silver then
+                dungeon.timers = {gold, silver, bronze}
+            end
+        end
+    end
+
     local function OnPlayerEnteringWorld()
-        table.wipe(profileCache)
+        RefreshSeason("PLAYER_ENTERING_WORLD")
     end
 
     callback:RegisterEvent(OnPlayerEnteringWorld, "PLAYER_ENTERING_WORLD")
+    callback:RegisterCustomEvent(RefreshSeason, "CHALLENGE_MODE_EX_MAPS_UPDATE", "CHALLENGE_MODE_EX_SCORE_UPDATE", "MYTHIC_PLUS_EX_CURRENT_AFFIX_UPDATE")
 
     function provider:WipeCache()
+        table.wipe(profileCache)
         OnPlayerEnteringWorld()
     end
 
@@ -1660,7 +1683,7 @@ do
 
     local function OnExpansionChanged()
         ns.EXPANSION = GetExpansionLevel()
-        ns.MAX_LEVEL = MAX_PLAYER_LEVEL_TABLE[ns.EXPANSION]
+        ns.MAX_LEVEL = MAX_PLAYER_LEVEL_TABLE and MAX_PLAYER_LEVEL_TABLE[ns.EXPANSION] or MAX_PLAYER_LEVEL or 80
     end
 
     callback:RegisterEvent(OnExpansionChanged, "UPDATE_EXPANSION_LEVEL")
@@ -1837,7 +1860,7 @@ do
         state.args = state.args or args
         state.region = state.region or ns.PLAYER_REGION
         state.success = render:UpdateTooltip(tooltip, state)
-        tooltip:Show()
+        if state.success then tooltip:Show() end
         return state.success
     end
 
@@ -1854,17 +1877,17 @@ do
         local state = render:GetTooltipState(tooltip)
         state.type = StateType.Keystone
         state.unit, state.name, state.realm, state.faction, state.options = nil
-        state.args = state.args or keystone
+        state.args = keystone
         state.options = render.Preset.Keystone()
         state.success = render:UpdateTooltip(tooltip, state)
-        tooltip:Show()
+        if state.success then tooltip:Show() end
         return state.success
     end
 
     ---@param tooltip GameTooltip
     function render:ClearTooltip(tooltip)
-        local state = render:GetTooltipState(tooltip)
-        table.wipe(state)
+        local state = tooltipStates[tooltip]
+        if state and next(state) then table.wipe(state) end
     end
 
     ---@param tooltip GameTooltip
@@ -1873,98 +1896,61 @@ do
         tooltip:Hide()
     end
 
+    local function OnTooltipCleared(tooltip)
+        render:ClearTooltip(tooltip)
+    end
+
+    function render:OnLoad()
+        self:Enable()
+        for _, tooltip in ipairs({ GameTooltip, ItemRefTooltip }) do
+            tooltip:HookScript("OnTooltipCleared", OnTooltipCleared)
+            tooltip:HookScript("OnHide", OnTooltipCleared)
+        end
+    end
+
     local function Has(flag, mask)
         return band(flag, mask) == mask
     end
 
     local function GetSeasonLabel(label, seasonId)
-        return format(label, format(L.SEASON_LABEL, seasonId or ns.CURRENT_SEASON))
+        local season = seasonId or ns.CURRENT_SEASON
+        if not season then return (label:gsub(" %(%s*%%s%)", "")) end
+        return format(label, format(L.SEASON_LABEL, season))
     end
 
-    ---Takes tripples of `Dungeon, Level, Chests` args, returns the best run back.
-    ---@return Dungeon?, number, number @`arg1`= the Dungeon, `arg2` = keystone level, `arg3` = chests
-    local function GetBestRunOfDungeons(...)
-        local bestDungeon ---@type Dungeon|nil
-        local bestLevel = 0 ---@type number
-        local bestChests = 0 ---@type number
-        local args = {...}
-        for i = 1, #args, 3 do
-            local dungeon = args[i] ---@type Dungeon|nil
-            local level = args[i + 1] ---@type number
-            local chests = args[i + 2] ---@type number
-            if dungeon and dungeon.keystone_instance and (level > bestLevel or (level >= bestLevel and chests > bestChests)) then
-                bestDungeon, bestLevel, bestChests = dungeon, level, chests
+    local function FormatRun(run)
+        local text = util:GetNumChests(run.chests) .. "|cff" .. util:GetKeystoneChestColor(run.chests, true) .. run.bestRunLevel .. "|r"
+        for _, id in ipairs(run.affixIDs) do
+            local name, _, texture = C_ChallengeMode.GetAffixInfo(id)
+            if texture and texture ~= "" then
+                text = text .. " " .. CreateTextureMarkup(texture, 64, 64, 13, 13, 4/64, 60/64, 4/64, 60/64)
+            elseif name and name ~= "" then
+                text = text .. " " .. name
             end
         end
-        return bestDungeon, bestLevel, bestChests
+        return text
     end
 
-    ---@class BestRun
-    ---@field public dungeon Dungeon|nil @The dungeon.
-    ---@field public level number @The keystone level.
-    ---@field public chests number @The amount of chests/medals earned.
-
-    ---@param tooltip GameTooltip
-    ---@param keystoneProfile DataProviderMythicKeystoneProfile
-    ---@param state TooltipState
-    ---@param isHeader? boolean
-    ---@return boolean|nil @Returns true if this is a header and it has added data to the tooltip, otherwise false, or nil if it's not a header request.
-    local function AppendBestRunToTooltip(tooltip, keystoneProfile, state, isHeader)
-        local options = state.options
-        local showLFD = Has(options, render.Flags.SHOW_LFD)
-        local best = { dungeon = nil, level = 0, chests = 0 } ---@type BestRun
-        local overallBest = { dungeon = nil, level = 0, chests = 0 } ---@type BestRun
-        overallBest.dungeon,
-        overallBest.level,
-        overallBest.chests = GetBestRunOfDungeons(
-            keystoneProfile.fortifiedMaxDungeon,
-            keystoneProfile.fortifiedMaxDungeonLevel,
-            keystoneProfile.fortifiedDungeonUpgrades[keystoneProfile.fortifiedMaxDungeonIndex],
-            keystoneProfile.tyrannicalMaxDungeon,
-            keystoneProfile.tyrannicalMaxDungeonLevel,
-            keystoneProfile.tyrannicalDungeonUpgrades[keystoneProfile.tyrannicalMaxDungeonIndex]
-        )
-        if showLFD then
-            local focusDungeon = util:GetLFDStatusForCurrentActivity(state.args and state.args.activityID)
-            if focusDungeon then
-                best.dungeon,
-                best.level,
-                best.chests = GetBestRunOfDungeons(
-                    focusDungeon,
-                    keystoneProfile.fortifiedDungeons[focusDungeon.index],
-                    keystoneProfile.fortifiedDungeonUpgrades[focusDungeon.index],
-                    focusDungeon,
-                    keystoneProfile.tyrannicalDungeons[focusDungeon.index],
-                    keystoneProfile.tyrannicalDungeonUpgrades[focusDungeon.index]
-                )
-            end
-        end
-        local hasHeaderData = false
-        if overallBest.level > 0 and (not best.dungeon or best.dungeon ~= overallBest.dungeon) then
-            local label, r, g, b
+    local function AppendBestRunToTooltip(tooltip, profile, state, isHeader, displayed)
+        local best, dungeon = profile.maxRun, profile.maxDungeon
+        local focus = Has(state.options, render.Flags.SHOW_LFD) and util:GetLFDStatusForCurrentActivity(state.args and state.args.activityID)
+        local focused = focus and profile.bestRuns[focus.index]
+        if best then
+            local label = isHeader and L.RAIDERIO_BEST_RUN or focus == dungeon and L.BEST_FOR_DUNGEON or L.BEST_RUN
+            local r, g, b = 1, 1, 1
             if isHeader then
-                hasHeaderData = true
-                label, r, g, b = L.RAIDERIO_BEST_RUN, 1, 0.85, 0
-            else
-                label, r, g, b = L.BEST_RUN, 1, 1, 1
+                g, b = 0.85, 0
+            elseif focus == dungeon then
+                r, b = 0, 0
             end
-            tooltip:AddDoubleLine(label, util:GetNumChests(overallBest.chests) .. "|cffffffff" .. overallBest.level .. "|r " .. overallBest.dungeon.shortNameLocale, r, g, b, util:GetScoreColor(keystoneProfile.mplusCurrent.score))
+            tooltip:AddDoubleLine(label, FormatRun(best) .. " " .. dungeon.shortNameLocale, r, g, b, util:GetScoreColor(profile.mplusCurrent.score))
+            displayed[best] = true
         end
-        if best.dungeon and best.level > 0 then
-            local label, r, g, b = L.BEST_FOR_DUNGEON, 1, 1, 1
-            hasHeaderData = isHeader ---@diagnostic disable-line: cast-local-type
-            if best.dungeon == keystoneProfile.maxDungeon then
-                if isHeader then
-                    label, r, g, b = L.RAIDERIO_BEST_RUN, 1, 0.85, 0
-                else
-                    label, r, g, b = L.BEST_FOR_DUNGEON, 0, 1, 0
-                end
-            end
-            tooltip:AddDoubleLine(label, util:GetNumChests(best.chests) .. "|cffffffff" .. best.level .. "|r " .. best.dungeon.shortNameLocale, r, g, b, util:GetScoreColor(keystoneProfile.mplusCurrent.score))
+        if focused and not displayed[focused] then
+            tooltip:AddDoubleLine(L.BEST_FOR_DUNGEON, FormatRun(focused) .. " " .. focus.shortNameLocale, 1, 1, 1, util:GetScoreColor(profile.mplusCurrent.score))
+            displayed[focused] = true
         end
-        if isHeader then
-            return hasHeaderData
-        end
+        return best or focused
     end
 
     ---@class PartyMember
@@ -1985,17 +1971,17 @@ do
     ---@param keystone KeystoneInfo
     ---@param dungeon Dungeon
     local function AppendGroupLevelsToTooltip(tooltip, keystone, dungeon)
-        local numMembers = GetNumGroupMembers()
-        if numMembers > 5 then
-            return
-        end
-        ---@type PartyMember[]
+        local numMembers = GetNumGroupMembers() or 0
+        if numMembers > 5 then return end
         local members = {}
         local index = 0
-        for i = 0, numMembers do
-            local unit = i == 0 and "player" or "party" .. i
-            local name, realm = util:GetNameRealm(unit)
-            local profile = provider:GetProfile(name, realm)
+        local raid = IsInRaid()
+        local last = raid and numMembers or GetNumSubgroupMembers()
+        for i = raid and 1 or 0, last do
+            local unit = raid and "raid" .. i or i == 0 and "player" or "party" .. i
+            local name, realm
+            if UnitExists(unit) then name, realm = util:GetNameRealm(unit) end
+            local profile = name and (UnitIsUnit(unit, "player") and provider:OverridePlayerProfile() or provider:GetProfile(name, realm))
             if profile and profile.mythicKeystoneProfile then
                 local level = profile.mythicKeystoneProfile.dungeons[dungeon.index]
                 if level > 0 then
@@ -2018,33 +2004,21 @@ do
         end
     end
 
-    ---@param sortedDungeons SortedDungeon[]
-    local function GetSortedDungeonsTooltipText(sortedDungeons, weeklyAffixInternal, currentWeeklyAffixInternal)
-        local isActive = not currentWeeklyAffixInternal or weeklyAffixInternal == currentWeeklyAffixInternal
-        local lines = {}
-        local lineWidth = {}
-        local maxWidth = 0
-        for i = 1, #sortedDungeons do
-            local sortedDungeon = sortedDungeons[i]
-            local chests = sortedDungeon[weeklyAffixInternal .. "Chests"]
-            local level = sortedDungeon[weeklyAffixInternal .. "Level"]
-            -- local fractionalTime = sortedDungeon[weeklyAffixInternal .. "FractionalTime"]
-            local text = {
-                util:GetNumChests(chests, not isActive),
-                "|cff",
-                isActive and util:GetKeystoneChestColor(chests, true) or "bfbfbf",
-                level > 0 and level or "-",
-                "|r",
-            }
-            text = table.concat(text) ---@diagnostic disable-line: cast-local-type
-            lines[i] = text
-            local width = util:GetTooltipTextWidth(text)
-            lineWidth[i] = width
-            if width > maxWidth then
-                maxWidth = width
+    local function AppendDungeonRuns(tooltip, profile, displayed, focus, expanded, showHeader, showPadding)
+        local header = expanded and showHeader
+        for _, sorted in ipairs(profile.sortedDungeons) do
+            local dungeon = sorted.dungeon
+            local run = profile.bestRuns[dungeon.index]
+            if (expanded or run) and not displayed[run] then
+                if header then
+                    if showPadding then tooltip:AddLine(" ") end
+                    tooltip:AddLine(L.PROFILE_BEST_RUNS, 1, 0.85, 0)
+                    header = false
+                end
+                local color = dungeon == focus and 0 or 1
+                tooltip:AddDoubleLine(dungeon.shortNameLocale, run and FormatRun(run) or "-", color, 1, color, 0.5, 0.5, 0.5)
             end
         end
-        return lines, lineWidth, maxWidth
     end
 
     ---@param tooltip GameTooltip
@@ -2060,7 +2034,7 @@ do
             if profile then
                 local keystoneProfile = profile.mythicKeystoneProfile
                 local isExtendedProfile = Has(state.options, render.Flags.PROFILE_TOOLTIP)
-                local isKeystoneBlockShown = keystoneProfile and (isExtendedProfile or keystoneProfile.hasRenderableData)
+                local isKeystoneBlockShown = keystoneProfile and (keystoneProfile.hasRenderableData or isExtendedProfile and util:IsUnitPlayer(profile.name, profile.realm, profile.region))
                 local isUnitTooltip = Has(state.options, render.Flags.UNIT_TOOLTIP)
                 local hasMod = Has(state.options, render.Flags.MOD)
                 local hasModSticky = Has(state.options, render.Flags.MOD_STICKY)
@@ -2085,6 +2059,7 @@ do
                         end
                     end
                     local headlineMode = isUnitTooltip and ns.HEADLINE_MODE.CURRENT_SEASON or config:Get("mplusHeadlineMode")
+                    local displayed = {}
                     if showHeader then
                         if headlineMode == ns.HEADLINE_MODE.BEST_SEASON then
                             if ns.PREVIOUS_SEASON_SCORE_RELEVANCE_THRESHOLD * keystoneProfile.mplusPrevious.score > keystoneProfile.mplusCurrent.score then
@@ -2097,7 +2072,7 @@ do
                             end
                         elseif headlineMode == ns.HEADLINE_MODE.BEST_RUN then
                             local r, g, b = 1, 0.85, 0
-                            if AppendBestRunToTooltip(tooltip, keystoneProfile, state, true) then
+                            if AppendBestRunToTooltip(tooltip, keystoneProfile, state, true, displayed) then
                                 r, g, b = 1, 1, 1
                             end
                             if keystoneProfile.mplusCurrent.score > 0 then
@@ -2107,7 +2082,7 @@ do
                                 tooltip:AddDoubleLine(GetSeasonLabel(L.PREVIOUS_SCORE, keystoneProfile.mplusPrevious.season), keystoneProfile.mplusPrevious.score, r, g, b, util:GetScoreColor(keystoneProfile.mplusPrevious.score))
                             end
                         else -- if headlineMode == ns.HEADLINE_MODE.CURRENT_SEASON then
-                            if keystoneProfile.mplusCurrent.score > 0 or keystoneProfile.mplusPrevious.score == 0 then
+                            if isUnitTooltip or keystoneProfile.mplusCurrent.score > 0 or keystoneProfile.mplusPrevious.score == 0 then
                                 tooltip:AddDoubleLine(GetSeasonLabel(L.RAIDERIO_MP_SCORE), keystoneProfile.mplusCurrent.score, 1, 0.85, 0, util:GetScoreColor(keystoneProfile.mplusCurrent.score))
                             end
                             if keystoneProfile.mplusPrevious.score > 0 then
@@ -2117,18 +2092,14 @@ do
                     end
                     if keystoneProfile.numRuns and keystoneProfile.numRuns > 0 then
                         tooltip:AddDoubleLine(L.SEASON_RUNS, keystoneProfile.numRuns, 1, 1, 1, 1, 1, 1)
+                    if keystoneProfile.timedRuns then
+                        tooltip:AddDoubleLine(L.SEASON_TIMED_RUNS, keystoneProfile.timedRuns, 1, 1, 1, 1, 1, 1)
+                    end
                     end
                     if isUnitTooltip then
-                        local _, weeklyAffixInternal = util:GetWeeklyAffix()
-                        local lines = GetSortedDungeonsTooltipText(keystoneProfile.sortedDungeons, weeklyAffixInternal)
-                        for i = 1, #keystoneProfile.sortedDungeons do
-                            local sortedDungeon = keystoneProfile.sortedDungeons[i]
-                            if sortedDungeon.level > 0 then
-                                tooltip:AddDoubleLine(sortedDungeon.dungeon.shortNameLocale, lines[i], 1, 1, 1)
-                            end
-                        end
-                    else
-                        AppendBestRunToTooltip(tooltip, keystoneProfile, state)
+                        AppendDungeonRuns(tooltip, keystoneProfile, displayed)
+                    elseif not showHeader or headlineMode ~= ns.HEADLINE_MODE.BEST_RUN then
+                        AppendBestRunToTooltip(tooltip, keystoneProfile, state, false, displayed)
                     end
                     for i = 1, #keystoneProfile.sortedMilestones do
                         if i >= 2 and (not hasMod and not hasModSticky) then
@@ -2137,56 +2108,13 @@ do
                         local sortedMilestone = keystoneProfile.sortedMilestones[i]
                         tooltip:AddDoubleLine(sortedMilestone.label, sortedMilestone.text, 1, 1, 1, 1, 1, 1)
                     end
-                    if isExtendedProfile and (hasMod or hasModSticky) and keystoneProfile.sortedDungeons[1] then
-                        local hasBestDungeons = false
-                        for i = 1, #keystoneProfile.sortedDungeons do
-                            local sortedDungeon = keystoneProfile.sortedDungeons[i]
-                            if sortedDungeon.level > 0 then
-                                hasBestDungeons = true
-                                break
-                            end
-                        end
-                        if hasBestDungeons or true then -- HOTFIX: we prefer to always display this in the expanded profile so even empty profiles can display what dungeons there are for the player to complete
-                            local focusDungeon = showLFD and util:GetLFDStatusForCurrentActivity(state.args and state.args.activityID)
-                            local fortifiedLines, fortifiedLinesWidth, fortifiedMaxWidth = GetSortedDungeonsTooltipText(keystoneProfile.sortedDungeons, "fortified")
-                            local tyrannicalLines, tyrannicalLinesWidth, tyrannicalMaxWidth = GetSortedDungeonsTooltipText(keystoneProfile.sortedDungeons, "tyrannical")
-                            local paddingBetweenColumns = 15 -- additional column padding in order to avoid the columns appearing glued together
-                            tyrannicalMaxWidth = tyrannicalMaxWidth + paddingBetweenColumns
-                            if showHeader then
-                                if showPadding then
-                                    tooltip:AddLine(" ")
-                                end
-                                local weeklyAffixID = util:GetWeeklyAffix()
-                                local leftHeaderText = ns.KEYSTONE_AFFIX_TEXTURE[weeklyAffixID == 10 and 10 or -10]
-                                local rightHeaderText = ns.KEYSTONE_AFFIX_TEXTURE[weeklyAffixID == 9 and 9 or -9]
-                                local rightHeaderTextWidth = util:GetTooltipTextWidth(rightHeaderText)
-                                if rightHeaderTextWidth > tyrannicalMaxWidth then
-                                    tyrannicalMaxWidth = rightHeaderTextWidth + paddingBetweenColumns
-                                end
-                                local paddingTexture = util:GetTextPaddingTexture(tyrannicalMaxWidth - rightHeaderTextWidth)
-                                local text = { leftHeaderText, paddingTexture, rightHeaderText }
-                                tooltip:AddDoubleLine(L.PROFILE_BEST_RUNS, table.concat(text, ""), 1, 0.85, 0, 1, 0.85, 0)
-                            end
-                            for i = 1, #keystoneProfile.sortedDungeons do
-                                local sortedDungeon = keystoneProfile.sortedDungeons[i]
-                                local r, g, b = 1, 1, 1
-                                if sortedDungeon.dungeon == focusDungeon then
-                                    r, g, b = 0, 1, 0
-                                end
-                                local paddingTexture = util:GetTextPaddingTexture(tyrannicalMaxWidth - tyrannicalLinesWidth[i])
-                                if sortedDungeon.fortifiedLevel > 0 or sortedDungeon.tyrannicalLevel > 0 then
-                                    local text = { fortifiedLines[i], paddingTexture, tyrannicalLines[i] }
-                                    tooltip:AddDoubleLine(sortedDungeon.dungeon.shortNameLocale, table.concat(text, ""), r, g, b, 0.5, 0.5, 0.5)
-                                else
-                                    local text = { "-", paddingTexture, "-" }
-                                    tooltip:AddDoubleLine(sortedDungeon.dungeon.shortNameLocale, table.concat(text, ""), r, g, b, 0.5, 0.5, 0.5)
-                                end
-                            end
-                        end
+                    if isExtendedProfile and not isUnitTooltip and (hasMod or hasModSticky) then
+                        local focus = showLFD and util:GetLFDStatusForCurrentActivity(state.args and state.args.activityID)
+                        AppendDungeonRuns(tooltip, keystoneProfile, displayed, focus, true, showHeader, showPadding)
                     end
                 end
                 -- profile added to tooltip successfully
-                return true
+                return not not isKeystoneBlockShown
             end
         end
         -- we are display keystone information
@@ -2213,103 +2141,6 @@ do
         return false
     end
 
-    ---@param frame Frame @The frame to inspect. Its safe if there are no protected APIs called when the handler is executed.
-    ---@param onEnter function @Optional function, the OnEnter handler that we can also compare against for matches.
-    local function IsSafeFrame(frame, onEnter)
-        local parent = frame:GetParent()
-        -- the tooltip anchor frame doesn't have a OnEnter we can use to re-render the tooltip
-        if frame == _G.RaiderIO_ProfileTooltipAnchor then
-            return false
-        end
-        -- LFGListSearchEntry_OnEnter > LFGListUtil_SetSearchEntryTooltip > C_LFGList.GetPlaystyleString
-        if onEnter == _G.LFGListSearchEntry_OnEnter or (frame.resultID and parent == _G.LFGListSearchPanelScrollFrameScrollChild) then
-            return false
-        end
-        -- QuickJoinButtonMixin.OnEnter > .entry.ApplyToTooltip(GameTooltip) > LFGListUtil_SetSearchEntryTooltip > C_LFGList.GetPlaystyleString
-        if (_G.QuickJoinButtonMixin and onEnter == _G.QuickJoinButtonMixin.OnEnter) or (frame.entry and parent == _G.QuickJoinScrollFrameScrollChild) then
-            return false
-        end
-        return true
-    end
-
-    ---@param tooltip GameTooltip
-    ---@param state TooltipState
-    local function UpdateTooltip(tooltip, state)
-        -- if unit simply refresh the unit and the original hook will force update the tooltip with the desired behavior
-        local _, tooltipUnit = tooltip:GetUnit()
-        if tooltipUnit then
-            tooltip:SetUnit(tooltipUnit)
-            return
-        end
-        -- backup the state and update the modifier state in the options flag
-        local stateType, unit, name, realm, faction, options, args, region = state.type, state.unit, state.name, state.realm, state.faction, state.options, state.args, state.region
-        if IsModifierKeyDown() then
-            options = bor(options, render.Flags.MOD)
-        else
-            options = bxor(options, render.Flags.MOD)
-        end
-        -- get the current tooltip owner, position and anchor
-        local o1, o2, o3, o4 = tooltip:GetOwner()
-        local p1, p2, p3, p4, p5 = tooltip:GetPoint(1)
-        local a1, a2, a3 = tooltip:GetAnchorType()
-        -- if the owner exists, and has a OnEnter function we simply call that again to force the tooltip to reload and our original hook will update the tooltip with the desired behavior
-        if o1 then
-            local oe = o1:GetScript("OnEnter")
-            if oe then
-                if IsSafeFrame(o1, oe) then
-                    tooltip:Hide()
-                    pcall(oe, o1)
-                    return
-                end
-                return false
-            end
-        end
-        -- if the owner is the UIParent we must beware as it might be the fading out unit tooltips that linger, we do not wish to update these as we do not have a valid unit anymore for reference so we just don't do anything instead
-        if o1 == UIParent then
-            return
-        end
-        -- if we get this far, we know it's not a unit, not a owner with a OnEnter, and it's not a parent of UIParent, so we clear the tooltip, then re-apply the owner, position and anchor, and force it to draw the profile once more on the tooltip
-        tooltip:Hide()
-        if o1 then
-            o2 = a1
-            if p4 then
-                o3 = p4 ---@diagnostic disable-line: cast-local-type
-            end
-            if p5 then
-                o4 = p5 ---@diagnostic disable-line: cast-local-type
-            end
-            tooltip:SetOwner(o1, o2, o3, o4) ---@diagnostic disable-line: param-type-mismatch
-        end
-        if p1 then
-            tooltip:SetPoint(p1, p2, p3, p4, p5)
-        end
-        if not o1 and a1 then
-            tooltip:SetAnchorType(a1, a2, a3)
-        end
-        -- based on the type, call the appropriate function, and in worst case scenario we hide the tooltip
-        if stateType == StateType.Profile then
-            if UnitExists(unit) then
-                render:ShowProfile(tooltip, unit, options, args, region)
-            else
-                render:ShowProfile(tooltip, name, realm, options, args, region)
-            end
-        elseif stateType == StateType.Keystone then
-            tooltip:SetHyperlink(args.link)
-        else
-            tooltip:Hide()
-        end
-    end
-
-    local function OnModifierStateChanged()
-        for tooltip, state in pairs(tooltipStates) do
-            -- we only want to update tooltips that have a valid state (i.e. in use and visible)
-            if state.success and tooltip:IsShown() then
-                UpdateTooltip(tooltip, state)
-            end
-        end
-    end
-
-    callback:RegisterEvent(OnModifierStateChanged, "MODIFIER_STATE_CHANGED")
 
 end
 
@@ -2437,41 +2268,35 @@ do
     local render = ns:GetModule("Render") ---@type RenderModule
     local callback = ns:GetModule("Callback") ---@type CallbackModule
 
-    local DUNGEONS = ns:GetDungeonData()
     local PLAYER_STAT_CACHE_TIME = 300
-
+    local PLAYER_STAT_RETRY_TIME = 5
     local playerStatRequests = {} ---@type table<string, number>
-    local playerStatGUID
-    local playerStatSent
-
-    local function GetUnitKeystoneRuns(name)
-        local runs = {}
-        for _, dungeon in ipairs(DUNGEONS) do
-            local statInfo = C_MythicPlus.GetPlayerStatsForMap(name, dungeon.keystone_instance)
-            if statInfo and statInfo.level > 0 then
-                runs[#runs + 1] = provider:CreateKeystoneRun(dungeon.keystone_instance, statInfo.level, statInfo.durationSec, statInfo.dungeonScore, statInfo.durationSec <= dungeon.timers[3])
-            end
-        end
-        return runs
-    end
+    local pendingGUID, waitingGUID, pendingName
+    local requestSeason = ns.CURRENT_SEASON
+    local refresh = CreateFrame("Frame")
+    refresh:Hide()
 
     local function RequestUnitKeystoneRuns(unit, name)
-        if ChallengesInspectFrame and ChallengesInspectFrame:IsShown() then
+        if ChallengesInspectFrame and ChallengesInspectFrame:IsShown() then return end
+        local now, guid = GetTime(), UnitGUID(unit)
+        if requestSeason ~= ns.CURRENT_SEASON then
+            table.wipe(playerStatRequests)
+            requestSeason = ns.CURRENT_SEASON
+            pendingGUID, waitingGUID, pendingName = nil, nil, nil
+        end
+        if not guid or (playerStatRequests[name] or 0) > now then return end
+        if pendingGUID then
+            if pendingGUID ~= guid then waitingGUID = guid end
             return
         end
-        local lastRequest = playerStatRequests[name]
-        local now = GetTime()
-        if lastRequest and now - lastRequest < PLAYER_STAT_CACHE_TIME then
-            return
-        end
-        playerStatRequests[name] = now
-        playerStatGUID, playerStatSent = nil, nil
         local requested = C_MythicPlus.RequestPlayerStat(name)
         if requested == false then
-            playerStatRequests[name] = lastRequest
-        end
-        if requested ~= nil then
-            playerStatGUID, playerStatSent = UnitGUID(unit), requested
+            waitingGUID = guid
+        elseif requested then
+            pendingGUID, pendingName = guid, name
+        else
+            playerStatRequests[name] = now + PLAYER_STAT_RETRY_TIME
+            return true
         end
     end
 
@@ -2485,29 +2310,63 @@ do
         end
     end
 
-    local function OnInspectItemLevelUpdate(_, guid)
-        local unit = GetTooltipUnit(guid)
-        if unit and util:IsUnitMaxLevel(unit) and (C_Inspect.GetMythicRating(unit) or 0) > 0 then
-            GameTooltip:SetUnit(unit)
+    local function ScheduleRefresh(guid)
+        if guid and GetTooltipUnit(guid) then
+            refresh.guid = guid
+            refresh:Show()
         end
     end
 
-    local function OnPlayerStatUpdate()
-        local unit, sent = GetTooltipUnit(playerStatGUID), playerStatSent
-        playerStatGUID, playerStatSent = nil, nil
-        if sent and ChallengesInspectFrame and ChallengesInspectFrame:IsShown() and ChallengesInspectFrame.playerName then
-            C_MythicPlus.RequestPlayerStat(ChallengesInspectFrame.playerName)
-        end
-        if unit then
+    refresh:SetScript("OnUpdate", function(self)
+        self:Hide()
+        local unit = GetTooltipUnit(self.guid)
+        self.guid = nil
+        if unit and tooltip:IsEnabled() and config:Get("enableUnitTooltips") then
             GameTooltip:SetUnit(unit)
         end
+    end)
+
+    local function OnInspectItemLevelUpdate(_, guid)
+        local unit = GetTooltipUnit(guid)
+        if unit and util:IsUnitMaxLevel(unit) and (C_Inspect.GetMythicRating(unit) or 0) > 0 then
+            ScheduleRefresh(guid)
+        end
+    end
+
+    local function OnPlayerStatUpdate(_, success)
+        local name, guid, waiting = pendingName, pendingGUID, waitingGUID
+        pendingName, pendingGUID, waitingGUID = nil, nil, nil
+        if name and requestSeason == ns.CURRENT_SEASON then
+            playerStatRequests[name] = GetTime() + (success and PLAYER_STAT_CACHE_TIME or PLAYER_STAT_RETRY_TIME)
+            if success then
+                provider:OverrideProfile(name, ns.PLAYER_REALM, nil, provider:GetCachedRuns(name), true)
+                ScheduleRefresh(guid)
+            end
+        end
+        if name and ChallengesInspectFrame and ChallengesInspectFrame:IsShown() and ChallengesInspectFrame.playerName then
+            C_MythicPlus.RequestPlayerStat(ChallengesInspectFrame.playerName)
+        end
+        ScheduleRefresh(waiting)
+    end
+
+    local function OnSeasonUpdate()
+        ScheduleRefresh(UnitGUID("player"))
+    end
+
+    local function OnEnteringWorld()
+        local now = GetTime()
+        for name, expires in pairs(playerStatRequests) do
+            if now >= expires then playerStatRequests[name] = nil end
+        end
+        pendingGUID, waitingGUID, pendingName = nil, nil, nil
+        refresh:Hide()
     end
 
     local function OnTooltipSetUnit(self)
         if not tooltip:IsEnabled() or not config:Get("enableUnitTooltips") then
             return
         end
-        if (config:Get("showScoreModifier") and not IsModifierKeyDown()) or (not config:Get("showScoreModifier") and not config:Get("showScoreInCombat") and InCombatLockdown()) then
+        if (config:Get("showScoreModifier") and not IsModifierKeyDown()) or (not config:Get("showScoreInCombat") and InCombatLockdown()) then
             return
         end
         local _, unit = self:GetUnit()
@@ -2519,36 +2378,38 @@ do
                 provider:OverridePlayerProfile()
             else
                 local name, realm = util:GetNameRealm(unit)
-                local runs = GetUnitKeystoneRuns(name)
-                local _, unitRealm = UnitName(unit)
-                if not runs[1] and (not unitRealm or unitRealm == "") then
-                    RequestUnitKeystoneRuns(unit, name)
+                if not name or name == "" then return end
+                local runs, complete
+                if realm == ns.PLAYER_REALM then
+                    if not UnitCanAttack("player", unit) and C_MythicPlus.IsMythicPlusActive() then
+                        complete = RequestUnitKeystoneRuns(unit, name)
+                    end
+                    runs = provider:GetCachedRuns(name)
                 end
-                provider:OverrideProfile(name, realm, C_Inspect.GetMythicRating(unit), runs)
+                provider:OverrideProfile(name, realm, C_Inspect.GetMythicRating(unit), runs, complete)
             end
             render:ShowProfile(self, unit)
         end
-    end
-
-    local function OnTooltipCleared(self)
-        render:ClearTooltip(self)
-    end
-
-    local function OnHide(self)
-        render:HideTooltip(self)
     end
 
     function tooltip:CanLoad()
         return config:IsEnabled()
     end
 
+    local function OnModifierStateChanged()
+        if not tooltip:IsEnabled() or not config:Get("showScoreModifier") or not GameTooltip:IsShown() then return end
+        local _, unit = GameTooltip:GetUnit()
+        if unit and UnitIsPlayer(unit) then ScheduleRefresh(UnitGUID(unit)) end
+    end
+
     function tooltip:OnLoad()
+        callback:RegisterEvent(OnModifierStateChanged, "MODIFIER_STATE_CHANGED")
         self:Enable()
         GameTooltip:HookScript("OnTooltipSetUnit", OnTooltipSetUnit)
-        GameTooltip:HookScript("OnTooltipCleared", OnTooltipCleared)
-        GameTooltip:HookScript("OnHide", OnHide)
         callback:RegisterCustomEvent(OnInspectItemLevelUpdate, "INSPECT_ITEM_LEVEL_UPDATE")
-        callback:RegisterCustomEvent(OnPlayerStatUpdate, "MYTHIC_PLUS_PLAYER_STAT_UPDATE")
+        callback:RegisterCustomEvent(OnPlayerStatUpdate, "MYTHIC_PLUS_EX_PLAYER_STAT_UPDATE")
+        callback:RegisterCustomEvent(OnSeasonUpdate, "CHALLENGE_MODE_EX_MAPS_UPDATE", "CHALLENGE_MODE_EX_SCORE_UPDATE", "MYTHIC_PLUS_EX_CURRENT_AFFIX_UPDATE")
+        callback:RegisterEvent(OnEnteringWorld, "PLAYER_ENTERING_WORLD")
     end
 
 end
@@ -2562,19 +2423,22 @@ do
     local config = ns:GetModule("Config") ---@type ConfigModule
     local util = ns:GetModule("Util") ---@type UtilModule
     local render = ns:GetModule("Render") ---@type RenderModule
+    local provider = ns:GetModule("Provider")
 
     local function FriendsTooltip_Show(self)
         if not tooltip:IsEnabled() or not config:Get("enableFriendsTooltips") then
             return
         end
+        if GameTooltip:GetOwner() == FriendsTooltip then GameTooltip:Hide() end
         local button = self.button
         local fullName, level
-        if button.buttonType == FRIENDS_BUTTON_TYPE_WOW then
+        if button and button.id and button.buttonType == FRIENDS_BUTTON_TYPE_WOW then
             fullName, level = GetFriendInfo(button.id)
         end
         if not fullName or not util:IsMaxLevel(level) then ---@diagnostic disable-line: param-type-mismatch
             return
         end
+        if not provider:SyncKnownProfile(fullName) then return end
         local ownerSet, ownerExisted, ownerSetSame = util:SetOwnerSafely(GameTooltip, FriendsTooltip, "ANCHOR_BOTTOMRIGHT", -FriendsTooltip:GetWidth(), -4)
         -- HOTFIX: attempt to fix the issue with a bnet friend with a notification causes the update to be called each frame without a proper hide event and this makes it so we append an empty line due to the smart padding check
         do
@@ -2595,7 +2459,11 @@ do
         if not tooltip:IsEnabled() or not config:Get("enableFriendsTooltips") then
             return
         end
-        GameTooltip:Hide()
+        if GameTooltip:GetOwner() == FriendsTooltip then GameTooltip:Hide() end
+    end
+
+    function tooltip:CanLoad()
+        return config:IsEnabled() and _G.FriendsTooltip and GetFriendInfo
     end
 
     function tooltip:OnLoad()
@@ -2623,14 +2491,11 @@ do
         if not self.whoIndex or not config:Get("enableWhoTooltips") then
             return
         end
-        local fullName, _, level, _, _, _, _, _, mythicRating = GetWhoInfo(self.whoIndex)
+        local fullName, _, level, _, _, _, _, _, _, mythicRating = GetWhoInfo(self.whoIndex)
         if not fullName or fullName == "" or not util:IsMaxLevel(level) then
             return
         end
-        if mythicRating and mythicRating > 0 then
-            local name, realm = util:GetNameRealm(fullName)
-            provider:OverrideProfile(name, realm, mythicRating)
-        end
+        if not provider:SyncKnownProfile(fullName, mythicRating) then return end
         local ownerSet, ownerExisted, ownerSetSame = util:SetOwnerSafely(GameTooltip, self, "ANCHOR_LEFT")
         if render:ShowProfile(GameTooltip, fullName, render.Preset.UnitSmartPadding(ownerExisted)) then
             return
@@ -2644,7 +2509,7 @@ do
         if not self.whoIndex or not config:Get("enableWhoTooltips") then
             return
         end
-        GameTooltip:Hide()
+        if GameTooltip:GetOwner() == self then GameTooltip:Hide() end
     end
 
     local function OnScroll()
@@ -2667,9 +2532,11 @@ do
         self:Enable()
         for i = 1, WHOS_TO_DISPLAY do
             local button = _G["WhoFrameButton" .. i]
-            buttons[button] = true
-            button:HookScript("OnEnter", OnEnter)
-            button:HookScript("OnLeave", OnLeave)
+            if button then
+                buttons[button] = true
+                button:HookScript("OnEnter", OnEnter)
+                button:HookScript("OnLeave", OnLeave)
+            end
         end
         hooksecurefunc("WhoList_Update", OnScroll)
     end
@@ -2746,7 +2613,7 @@ do
         },
         -- the default LFDParentFrame player profile and anchor behavior
         {
-            name = "LFDParentFrame",
+            name = "PVEFrame",
             show = function(anchor, frame)
                 if not frame:IsShown() or not config:Get("showRaiderIOProfile") then
                     return
@@ -2806,6 +2673,8 @@ do
         return ---@diagnostic disable-line: missing-return-value
     end
 
+    local validPoints = { TOPLEFT = true, TOP = true, TOPRIGHT = true, LEFT = true, CENTER = true, RIGHT = true, BOTTOMLEFT = true, BOTTOM = true, BOTTOMRIGHT = true }
+
     ---@class ConfigProfilePoint
     ---@field public point string|nil
     ---@field public x number|nil
@@ -2814,9 +2683,10 @@ do
     ---@return table, string @Returns the used frame and strata after logical checks have been performed on the provided frame and strata values.
     local function SetUserAnchor()
         local profilePoint = config:Get("profilePoint") ---@type ConfigProfilePoint
-        local p = profilePoint.point or "CENTER"
-        local x = profilePoint.x or 0
-        local y = profilePoint.y or 0
+        if type(profilePoint) ~= "table" then profilePoint = {} end
+        local p = validPoints[profilePoint.point] and profilePoint.point or "CENTER"
+        local x = tonumber(profilePoint.x) or 0
+        local y = tonumber(profilePoint.y) or 0
         tooltipAnchor:SetParent(fallbackFrame)
         tooltipAnchor:ClearAllPoints()
         tooltipAnchor:SetPoint(p, fallbackFrame, p, x, y)
@@ -2881,9 +2751,7 @@ do
     local function OnDragStop(self)
         self:StopMovingOrSizing()
         local point, _, _, x, y = self:GetPoint() -- TODO: improve this to store a corner so that when the tip is resized the corner is the anchor point and not the center as that makes it very wobbly and unpleasant to look at
-        local profilePoint = config:Get("profilePoint") ---@type ConfigProfilePoint
-        config:Set("profilePoint", profilePoint)
-        profilePoint.point, profilePoint.x, profilePoint.y = point, x, y
+        if point then config:Set("profilePoint", { point = point, x = x, y = y }) end
     end
 
     local function CreateTooltipAnchor()
@@ -2923,14 +2791,24 @@ do
         return tooltip
     end
 
-    local function OnSettingsSaved()
-        if not profile:IsEnabled() then
-            return
+    local showProfileArgs
+
+    local function RefreshProfile()
+        if not profile:IsEnabled() then return end
+        if not config:Get("showRaiderIOProfile") then
+            profile:HideProfile()
+        elseif showProfileArgs and showProfileArgs[2] then
+            profile:ShowProfile(unpack(showProfileArgs))
+        elseif PVEFrame:IsVisible() then
+            profile:ShowProfile(false, "player")
         end
-        UpdatePosition()
     end
 
-    local showProfileArgs
+    local function OnSettingsSaved()
+        if not profile:IsEnabled() then return end
+        UpdatePosition()
+        RefreshProfile()
+    end
 
     local function OnModifierStateChanged()
         if not showProfileArgs or not showProfileArgs[1] or not showProfileArgs[2] then
@@ -2940,7 +2818,7 @@ do
     end
 
     function profile:CanLoad()
-        return not tooltip and config:IsEnabled() and _G.LFDParentFrame
+        return not tooltip and config:IsEnabled() and _G.PVEFrame
     end
 
     function profile:OnLoad()
@@ -2952,6 +2830,8 @@ do
         callback:RegisterEvent(OnSettingsSaved, "RAIDERIO_SETTINGS_SAVED")
         callback:RegisterEvent(UpdateAnchorHooks, "ADDON_LOADED")
         callback:RegisterEvent(OnModifierStateChanged, "MODIFIER_STATE_CHANGED")
+        callback:RegisterCustomEvent(RefreshProfile, "CHALLENGE_MODE_EX_MAPS_UPDATE", "CHALLENGE_MODE_EX_SCORE_UPDATE", "MYTHIC_PLUS_EX_CURRENT_AFFIX_UPDATE")
+        if PVEFrame:IsVisible() then RefreshProfile() end
     end
 
     ---@return boolean, boolean? @arg1 is true if the toggle was successfull, otherwise false if we can't toggle right now. arg2 is set to true if the frame is now draggable, otherwise false for locked.
@@ -2998,10 +2878,10 @@ do
             end
         end
         tooltip:SetOwner(tooltipAnchor, "ANCHOR_NONE")
+        tooltip:ClearAllPoints()
         tooltip:SetPoint("TOPLEFT", tooltipAnchor, "TOPRIGHT", 0, 0)
-        if IsPlayer(unit, name, realm, region) then
-            provider:OverridePlayerProfile()
-        end
+        isPlayer = IsPlayer(unit, name, realm, region)
+        if isPlayer then provider:OverridePlayerProfile() end
         local success
         if not isPlayer or not config:Get("hidePersonalRaiderIOProfile") then
             if unit and UnitExists(unit) then
@@ -3078,12 +2958,12 @@ do
             return
         end
         local entry = C_LFGList.GetSearchResultInfo(resultID)
-        if not entry or not entry.leaderName or entry.leaderName == "" then
-            table.wipe(currentResult)
+        if not entry or not entry.activityID or entry.isDelisted or not entry.leaderName or entry.leaderName == "" then
+            if cleanupPending then OnLeave() end
             return
         end
-        local activityInfo = C_LFGList.GetActivityInfoTable(entry.activityID)
-        if activityInfo and activityInfo.isMythicPlusActivity and entry.leaderOverallDungeonScore then
+        local activityInfo = C_LFGList.GetActivityInfoTable(entry.activityID, entry.questID)
+        if activityInfo and activityInfo.isMythicPlusActivity then
             OverrideDungeonScore(entry.leaderName, entry.leaderOverallDungeonScore, entry.activityID, entry.leaderDungeonScoreInfo, entry.leaderBestDungeonScoreInfo)
         end
         currentResult.activityID = entry.activityID
@@ -3098,7 +2978,6 @@ do
                     if not cleanupPending then
                         return
                     end
-                    cleanupPending = nil
                     OnLeave()
                 end)
             end
@@ -3106,23 +2985,31 @@ do
         end
     end
 
-    local function HookApplicantButtons(buttons)
-        for _, button in pairs(buttons) do
-            if not hooked[button] then
-                hooked[button] = true
-                button:HookScript("OnEnter", OnEnter)
-                button:HookScript("OnLeave", OnLeave)
-            end
+    local function HookMember(member, applicantID, memberIdx)
+        if not member then return end
+        if not hooked[member] then
+            hooked[member] = true
+            member:HookScript("OnEnter", OnEnter)
+            member:HookScript("OnLeave", OnLeave)
+        end
+        if applicantID and member.memberIdx == memberIdx and member:GetParent().applicantID == applicantID and GetMouseFocus() == member and GameTooltip:GetOwner() == member then
+            OnEnter(member)
         end
     end
 
     local function ShowApplicantProfile(parent, applicantID, memberIdx)
+        if not applicantID or not memberIdx then return false end
         local fullName, _, _, _, _, _, _, _, _, _, dungeonScore = C_LFGList.GetApplicantMemberInfo(applicantID, memberIdx)
-        if not fullName then
+        if not fullName or fullName == "" then
             return false
         end
         OverrideDungeonScore(fullName, dungeonScore, currentResult.activityID, C_LFGList.GetApplicantDungeonScoreForListing(applicantID, memberIdx, currentResult.activityID), C_LFGList.GetApplicantBestDungeonScore(applicantID, memberIdx))
         local ownerSet, ownerExisted, ownerSetSame = util:SetOwnerSafely(GameTooltip, parent, "ANCHOR_NONE", 0, 0)
+        if ownerSet and not ownerExisted then
+            GameTooltip:ClearAllPoints()
+            GameTooltip:SetPoint("BOTTOMLEFT", parent, "TOPLEFT", 105, 0)
+            GameTooltip:SetText(fullName)
+        end
         if render:ShowProfile(GameTooltip, fullName, render.Preset.Unit(render.Flags.MOD_STICKY), currentResult) then
             return true, fullName
         end
@@ -3133,58 +3020,97 @@ do
     end
 
     function OnEnter(self)
+        if not config:Get("enableLFGTooltips") then return end
         local entry = C_LFGList.GetActiveEntryInfo()
-        if entry then
-            currentResult.activityID = entry.activityID
-        end
-        if not currentResult.activityID or not config:Get("enableLFGTooltips") then
-            return
-        end
-        if self.applicantID and self.Members then
-            HookApplicantButtons(self.Members)
-        elseif self.memberIdx then
-            local shown, fullName = ShowApplicantProfile(self, self:GetParent().applicantID, self.memberIdx)
-            local success
-            if shown then
-                success = profile:ShowProfile(GameTooltip, fullName, currentResult)
-            else
-                success = profile:ShowProfile(false, "player", currentResult)
-            end
-            if not success then
-                profile:HideProfile()
-            end
+        if not entry or not entry.activityID then return end
+        local applicantID = self:GetParent().applicantID
+        if not self.memberIdx or not applicantID then return end
+        table.wipe(currentResult)
+        currentResult.activityID = entry.activityID
+        local shown, fullName = ShowApplicantProfile(self, applicantID, self.memberIdx)
+        if shown then
+            cleanupPending = self
+            profile:ShowProfile(GameTooltip, fullName, currentResult)
+        else
+            OnLeave()
         end
     end
 
     function OnLeave(self)
-        GameTooltip:Hide()
+        if not cleanupPending then return end
+        if self and cleanupPending ~= true and cleanupPending ~= self then return end
+        cleanupPending = nil
+        table.wipe(currentResult)
+        if self and GameTooltip:GetOwner() == self then GameTooltip:Hide() end
         profile:HideProfile()
-        profile:ShowProfile(false, "player")
+        if PVEFrame:IsVisible() then profile:ShowProfile(false, "player") end
+    end
+
+    local function HookRows()
+        local search, viewer = LFGListFrame.SearchPanel, LFGListFrame.ApplicationViewer
+        for _, row in ipairs(search.ScrollFrame.buttons or {}) do
+            if not hooked[row] then
+                hooked[row] = true
+                row:HookScript("OnLeave", OnLeave)
+            end
+        end
+        for _, row in ipairs(viewer.ScrollFrame.buttons or {}) do
+            for _, member in pairs(row.Members or {}) do HookMember(member) end
+        end
+    end
+
+    local function HookCover(viewer)
+        local cover = viewer.UnempoweredCover
+        if not cover then return end
+        local hovered, hoveredID, elapsedTime
+        local function Clear()
+            if hovered then OnLeave(hovered) end
+            hovered, hoveredID, elapsedTime = nil, nil, nil
+        end
+        cover:HookScript("OnHide", Clear)
+        cover:HookScript("OnLeave", Clear)
+        cover:HookScript("OnUpdate", function(self, elapsed)
+            if not config:Get("enableLFGTooltips") or not self:IsMouseOver() then
+                if hovered then Clear() end
+                return
+            end
+            elapsedTime = (elapsedTime or 0) + elapsed
+            if elapsedTime < 0.1 then return end
+            elapsedTime = 0
+            for _, row in ipairs(viewer.ScrollFrame.buttons or {}) do
+                if row.applicantID and row:IsVisible() and row:IsMouseOver() then
+                    for _, member in pairs(row.Members or {}) do
+                        if member:IsVisible() and member:IsMouseOver() then
+                            if member ~= hovered or hoveredID ~= row.applicantID then
+                                Clear()
+                                hovered, hoveredID = member, row.applicantID
+                                OnEnter(member)
+                            end
+                            return
+                        end
+                    end
+                end
+            end
+            if hovered then Clear() end
+        end)
     end
 
     function tooltip:CanLoad()
-        return profile:IsEnabled() and _G.LFGListFrame
+        local frame = _G.LFGListFrame
+        return profile:IsEnabled() and frame and frame.SearchPanel and frame.SearchPanel.ScrollFrame
+            and frame.ApplicationViewer and frame.ApplicationViewer.ScrollFrame and LFGListUtil_SetSearchEntryTooltip
     end
 
     function tooltip:OnLoad()
         self:Enable()
-        -- the player looking at groups
         hooksecurefunc("LFGListUtil_SetSearchEntryTooltip", SetSearchEntry)
-        for _, button in ipairs(_G.LFGListFrame.SearchPanel.ScrollFrame.buttons) do
-            button:HookScript("OnLeave", OnLeave)
+        if LFGListApplicationViewer_UpdateApplicantMember then
+            hooksecurefunc("LFGListApplicationViewer_UpdateApplicantMember", HookMember)
         end
-        -- the player hosting a group looking at applicants
-        for _, button in ipairs(_G.LFGListFrame.ApplicationViewer.ScrollFrame.buttons) do
-            button:HookScript("OnEnter", OnEnter)
-            button:HookScript("OnLeave", OnLeave)
-        end
-        -- remove the shroud and allow hovering over people even when not the group leader
-        do
-            local f = _G.LFGListFrame.ApplicationViewer.UnempoweredCover
-            f:EnableMouse(false)
-            f:EnableMouseWheel(false)
-            f:SetToplevel(false)
-        end
+        LFGListFrame:HookScript("OnShow", HookRows)
+        LFGListFrame:HookScript("OnHide", function() OnLeave() end)
+        HookRows()
+        HookCover(LFGListFrame.ApplicationViewer)
     end
 
 end
@@ -3198,6 +3124,7 @@ do
     local config = ns:GetModule("Config") ---@type ConfigModule
     local util = ns:GetModule("Util") ---@type UtilModule
     local render = ns:GetModule("Render") ---@type RenderModule
+    local provider = ns:GetModule("Provider")
 
     local function OnEnter(self)
         if not self.guildIndex or not config:Get("enableGuildTooltips") then
@@ -3207,6 +3134,7 @@ do
         if not fullName or not util:IsMaxLevel(level) then ---@diagnostic disable-line: param-type-mismatch
             return
         end
+        if not provider:SyncKnownProfile(fullName) then return end
         local ownerSet, ownerExisted, ownerSetSame = util:SetOwnerSafely(GameTooltip, self, "ANCHOR_TOPLEFT", 0, 0)
         if render:ShowProfile(GameTooltip, fullName, render.Preset.UnitSmartPadding(ownerExisted)) then
             return
@@ -3220,29 +3148,41 @@ do
         if not self.guildIndex or not config:Get("enableGuildTooltips") then
             return
         end
-        GameTooltip:Hide()
+        if GameTooltip:GetOwner() == self then GameTooltip:Hide() end
+    end
+
+    local hookedRows = {}
+    local function HookRows()
+        for _, button in ipairs(GuildRosterContainer.buttons or {}) do
+            if not hookedRows[button] then
+                hookedRows[button] = true
+                button:HookScript("OnEnter", OnEnter)
+                button:HookScript("OnLeave", OnLeave)
+            end
+        end
     end
 
     local function OnScroll()
-        if not config:Get("enableGuildTooltips") then
-            return
-        end
-        GameTooltip:Hide()
-        util:ExecuteWidgetHandler(GetMouseFocus(), "OnEnter")
+        HookRows()
+        if not config:Get("enableGuildTooltips") then return end
+        local focus = GetMouseFocus()
+        if not hookedRows[focus] or not focus:IsVisible() then return end
+        if GameTooltip:GetOwner() == focus then GameTooltip:Hide() end
+        OnEnter(focus)
     end
 
     function tooltip:CanLoad()
-        return _G.GuildFrame
+        return config:IsEnabled() and _G.GuildFrame and _G.GuildRosterContainer
     end
 
     function tooltip:OnLoad()
         self:Enable()
-        for i = 1, #GuildRosterContainer.buttons do
-            local button = GuildRosterContainer.buttons[i]
-            button:HookScript("OnEnter", OnEnter)
-            button:HookScript("OnLeave", OnLeave)
+        HookRows()
+        GuildRosterContainer:HookScript("OnShow", HookRows)
+        if GuildRoster_Update then
+            hooksecurefunc("GuildRoster_Update", OnScroll)
         end
-        hooksecurefunc(GuildRosterContainer, "update", OnScroll)
+        if GuildRosterContainer.update then hooksecurefunc(GuildRosterContainer, "update", OnScroll) end
     end
 
 end
@@ -3307,23 +3247,11 @@ do
         end
     end
 
-    local function OnTooltipCleared(self)
-        render:ClearTooltip(self)
-    end
-
-    local function OnHide(self)
-        render:HideTooltip(self)
-    end
-
     function tooltip:OnLoad()
         self:Enable()
         GameTooltip:HookScript("OnTooltipSetItem", OnTooltipSetItem)
-        GameTooltip:HookScript("OnTooltipCleared", OnTooltipCleared)
-        GameTooltip:HookScript("OnHide", OnHide)
         hooksecurefunc(GameTooltip, "SetHyperlink", OnSetHyperlink)
         ItemRefTooltip:HookScript("OnTooltipSetItem", OnTooltipSetItem)
-        ItemRefTooltip:HookScript("OnTooltipCleared", OnTooltipCleared)
-        ItemRefTooltip:HookScript("OnHide", OnHide)
         hooksecurefunc(ItemRefTooltip, "SetHyperlink", OnSetHyperlink)
     end
 
@@ -3362,8 +3290,8 @@ do
         configParentFrame:SetPoint("CENTER")
 
         local configHeaderFrame = CreateFrame("Frame", nil, configParentFrame) ---@diagnostic disable-line: param-type-mismatch
-        configHeaderFrame:SetPoint("TOPLEFT", 00, -30)
-        configHeaderFrame:SetPoint("TOPRIGHT", 00, 30)
+        configHeaderFrame:SetPoint("TOPLEFT", 0, -20)
+        configHeaderFrame:SetPoint("TOPRIGHT", 0, -20)
         configHeaderFrame:SetHeight(40)
 
         local configScrollFrame = CreateFrame("ScrollFrame", nil, configParentFrame) ---@diagnostic disable-line: param-type-mismatch
@@ -3384,7 +3312,7 @@ do
         local configSliderFrame = CreateFrame("Slider", nil, configScrollFrame, "UIPanelScrollBarTemplate")
         configSliderFrame:SetPoint("TOPLEFT", configScrollFrame, "TOPRIGHT", -35, -18)
         configSliderFrame:SetPoint("BOTTOMLEFT", configScrollFrame, "BOTTOMRIGHT", -35, 18)
-        configSliderFrame:SetMinMaxValues(1, 1)
+        configSliderFrame:SetMinMaxValues(0, 0)
         configSliderFrame:SetValueStep(50)
         configSliderFrame.scrollStep = 50
         configSliderFrame:SetValue(0)
@@ -3443,8 +3371,8 @@ do
                 local f = configOptions.options[i]
                 local checked = f.checkButton:GetChecked()
                 local enabled = config:Get(f.cvar)
-                config:Set(f.cvar, not not checked)
                 if ((not enabled and checked) or (enabled and not checked)) then
+                    config:Set(f.cvar, not not checked)
                     if f.needReload then
                         reload = 1
                     end
@@ -3460,10 +3388,10 @@ do
                     local checked = f.checkButton:GetChecked()
                     local currentValue = config:Get(f.cvar)
 
-                    if checked then
+                    if checked and currentValue ~= f.valueRadio then
                         config:Set(f.cvar, f.valueRadio)
 
-                        if currentValue ~= f.valueRadio and f.needReload then
+                        if f.needReload then
                             reload = 1
                         end
                     end
@@ -3687,9 +3615,8 @@ do
         do
             local function ConfigFrame_OnShow(self)
                 if not InCombatLockdown() then
-                    if InterfaceOptionsFrame:IsShown() then
-                        InterfaceOptionsFrame_Show()
-                    end
+                    local options = SettingsPanel or InterfaceOptionsFrame
+                    if options and options:IsShown() then HideUIPanel(options) end
                     HideUIPanel(GameMenuFrame)
                 end
                 configOptions:Update()
@@ -3753,7 +3680,12 @@ do
             configOptions:CreatePadding()
             configOptions:CreateHeadline(L.GENERAL_TOOLTIP_OPTIONS)
             configOptions:CreateOptionToggle(L.ENABLE_NO_SCORE_COLORS, L.ENABLE_NO_SCORE_COLORS_DESC, "disableScoreColors")
-            -- configOptions:CreateOptionToggle(L.SHOW_CHESTS_AS_MEDALS, L.SHOW_CHESTS_AS_MEDALS_DESC, "showMedalsInsteadOfText")
+            local util = ns:GetModule("Util")
+            local bronze, silver, gold = util:GetUpgradeMedal(1), util:GetUpgradeMedal(2), util:GetUpgradeMedal(3)
+            if bronze and silver and gold then
+                local description = format(L.SHOW_CHESTS_AS_MEDALS_DESC, bronze, silver, gold)
+                configOptions:CreateOptionToggle(L.SHOW_CHESTS_AS_MEDALS, description, "showMedalsInsteadOfText")
+            end
             configOptions:CreateOptionToggle(L.SHOW_KEYSTONE_INFO, L.SHOW_KEYSTONE_INFO_DESC, "enableKeystoneTooltips")
             configOptions:CreateOptionToggle(L.SHOW_SCORE_IN_COMBAT, L.SHOW_SCORE_IN_COMBAT_DESC, "showScoreInCombat")
             configOptions:CreateOptionToggle(L.SHOW_SCORE_WITH_MODIFIER, L.SHOW_SCORE_WITH_MODIFIER_DESC, "showScoreModifier")
@@ -3804,7 +3736,7 @@ do
                 height = height + children[i]:GetHeight() + 4
             end
 
-            configSliderFrame:SetMinMaxValues(1, max(1, height - configScrollFrame:GetHeight()))
+        configSliderFrame:SetMinMaxValues(0, max(0, height - configScrollFrame:GetHeight()))
             configFrame:SetHeight(height)
 
             -- adjust frame width dynamically (add padding based on the largest option label string)
@@ -3823,14 +3755,7 @@ do
     end
 
     local function SmartLoad()
-        if settingsFrame then
-            return true
-        end
-        if not settings:CanLoad() then
-            return false
-        end
-        settings:OnLoad()
-        return true
+        return settingsFrame ~= nil
     end
 
     local function CreateInterfacePanel()
@@ -3843,7 +3768,7 @@ do
             end
         end
 
-        local panel = CreateFrame("Frame", nil, InterfaceOptionsFramePanelContainer)
+        local panel = CreateFrame("Frame", nil, InterfaceOptionsFramePanelContainer or UIParent)
         panel.name = addonName
         panel:Hide()
 
